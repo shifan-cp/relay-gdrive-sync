@@ -1,7 +1,7 @@
 import {plan} from './plan.mjs'
 const $=id=>document.getElementById(id), say=s=>$('status').textContent=s
 const api='https://www.googleapis.com/drive/v3/files', folder='application/vnd.google-apps.folder'
-let token,phone,drive,mode=0,busy=false
+let account,token,phone,drive,mode=0,busy=false
 const db=await new Promise((resolve,reject)=>{
  const r=indexedDB.open('relay',1)
  r.onupgradeneeded=()=>r.result.createObjectStore('pairs')
@@ -11,7 +11,8 @@ const db=await new Promise((resolve,reject)=>{
 function historyFor(value){
  return new Promise((resolve,reject)=>{
  const tx=db.transaction('pairs','readwrite'),s=tx.objectStore('pairs')
- const r=value?s.put(value,drive.id):s.get(drive.id)
+ const key=[account.permissionId,drive.id]
+ const r=value?s.put(value,key):s.get(key)
  tx.oncomplete=()=>resolve(r.result)
  tx.onabort=()=>reject(tx.error)
  })
@@ -38,7 +39,23 @@ function ask(title,content,label){
  })
 }
 let persistent=false, expires=0
+async function identify(access){
+ const response=await fetch('https://www.googleapis.com/drive/v3/about?fields=user(permissionId,emailAddress,displayName)',{cache:'no-store',headers:{Authorization:'Bearer '+access}})
+ if(!response.ok)throw Error('Cannot read the Google account. Check Drive API access.')
+ const {user}=await response.json()
+ if(!user?.permissionId)throw Error('Could not identify the Drive account.')
+ if(account&&account.permissionId!==user.permissionId){
+  token=null
+  location.reload()
+  throw Error('Account changed. Choose your folders again.')
+ }
+ account=user
+ token=access
+}
 function showWorkspace(){
+ $('account').textContent=account.emailAddress||account.displayName||'Google Drive'
+ $('notice').textContent=''
+
  $('welcome').hidden=true
  $('workspace').hidden=false
  say(window.showDirectoryPicker?'Choose a folder on each side.':unsupported)
@@ -53,9 +70,12 @@ async function renew(){
  }
  if(!response.ok)throw Error('Could not refresh Google access. Check your connection.')
  const data=await response.json()
- token=data.token
+ await identify(data.token)
  expires=Date.now()+1000*(data.seconds-90)
  return true
+}
+$('switch').onclick=()=>{
+ $('signin').requestSubmit()
 }
 $('login').onclick=()=>run(async()=>{
  if(persistent){
@@ -98,10 +118,19 @@ async function initialize(){
   e.preventDefault()
   if(!localStorage.client){$('setup').open=true;$('client').focus();return}
   if(!window.google?.accounts)return notice('Google sign-in unavailable. Check your connection and reload.')
-  google.accounts.oauth2.initTokenClient({client_id:localStorage.client,scope:'https://www.googleapis.com/auth/drive',callback:r=>{
-   if(!r.access_token)return notice('Google sign-in failed.')
-   token=r.access_token
-   showWorkspace()
+  google.accounts.oauth2.initTokenClient({client_id:localStorage.client,scope:'https://www.googleapis.com/auth/drive',prompt:'select_account',callback:async r=>{
+   if(!r.access_token)return ($('workspace').hidden?notice:say)('Google sign-in failed.')
+   account=token=drive=phone=null
+   $('local').textContent=$('remote').textContent='Choose a folder'
+   $('cloud').textContent='Browse'
+   try{
+    await identify(r.access_token)
+    showWorkspace()
+   }catch(e){
+    $('workspace').hidden=true
+    $('welcome').hidden=false
+    notice(e.message)
+   }
   }}).requestAccessToken()
  }
 }
@@ -154,7 +183,7 @@ $('cloud').onclick=()=>run(async()=>{
  for(const f of await list(here.id,true))add(f.name,f)
  say('')
  if(await ask(here.name,box,stack.length>1?'Use this folder':null)){
- drive=here;$('remote').textContent=stack.map(x=>x.name).join(' / ');return
+ drive=here;$('cloud').textContent='Change';$('remote').textContent=stack.map(x=>x.name).join(' / ');return
  }
  if(!next)return
  if(next==='up')stack.pop();else stack.push(next)
@@ -237,15 +266,16 @@ async function apply({path,toDrive},{left,right,dirs}){
 $('preview').onclick=()=>run(async()=>{
  if(!phone||!drive)throw Error('Choose both folders.')
  if(await phone.requestPermission({mode:'readwrite'})!=='granted')throw Error('Folder permission required.')
- const saved=await historyFor()
- const same=saved&&await phone.isSameEntry(saved.phone)
- const base=Object.assign(dict(),same?saved.hashes:null)
+ const pairs=await historyFor()||[]
+ let index=0
+ while(index<pairs.length&&!await phone.isSameEntry(pairs[index].phone))index++
+ const base=Object.assign(dict(),pairs[index]?.hashes)
  let state=await scan()
  const actions=plan(state.left,state.right,mode,base)
  const conflict=actions.some(a=>a.op==='Conflict')
  if(actions.length){
  const pre=document.createElement('pre')
- pre.textContent=(conflict?'Resolve conflicts manually and preview again. Nothing will change.\n\n':'Device deletions are permanent. Drive deletions go to Trash. Replacements overwrite files.\n\n')+actions.map(a=>a.op+' · '+a.path).join('\n')
+ pre.textContent=[$('account').textContent,phone.name,$('remote').textContent,''].join('\n')+'\n'+(conflict?'Resolve conflicts manually and preview again. Nothing will change.\n\n':'Device deletions are permanent. Drive deletions go to Trash. Replacements overwrite files.\n\n')+actions.map(a=>a.op+' · '+a.path).join('\n')
  say(actions.length+' changes found.')
  if(!await ask('Review '+actions.length+' changes',pre,conflict?null:'Apply changes'))return
  const signature=s=>JSON.stringify([s.left,s.right].map(files=>Object.keys(files).sort().map(k=>[k,files[k].hash,files[k].id])))
@@ -260,7 +290,8 @@ $('preview').onclick=()=>run(async()=>{
  if(plan(state.left,state.right,0).length)throw Error('Folders still differ.')
  }
  const hashes=Object.fromEntries(Object.entries(state.left).map(([k,f])=>[k,f.hash]))
- await historyFor({phone,hashes})
+ pairs[index]={phone,hashes}
+ await historyFor(pairs)
  say('In sync · '+Object.keys(hashes).length+' files · '+new Date().toLocaleTimeString())
 })
 if('serviceWorker' in navigator)navigator.serviceWorker.register('./sw.js')

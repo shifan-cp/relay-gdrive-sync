@@ -14,10 +14,12 @@ Open the deployed HTTPS URL in Chrome. Choose Add to Home screen or Install. A w
 
 ## Sync safely
 
+Use Switch account to choose another Google account. In Google OAuth testing mode, add each account under Audience ? Test users. Use Change beside Google Drive to pick a different subfolder. Switching accounts clears both selections. The first two-way sync after upgrading from folder-only history merges the folders again.
+
 Try two disposable folders first. Add a file, preview and apply. Delete the source file and preview again to verify deletion. Keep the app open and avoid editing either folder during a run.
 
 - To Drive makes Drive match the device. To device makes the device match Drive. Destination-only files are deleted even on the first run. Device deletions are permanent. Drive files move to Trash.
-- Both ways merges on first use. After a successful sync, deleting one copy deletes the unchanged other copy. Divergent edits or edit/delete conflicts block the whole run. Back up both versions and reconcile manually. History is local to this browser and origin, retaining the last device folder per Drive folder. Clearing site data resets history.
+- Both ways merges on first use. After a successful sync, deleting one copy deletes the unchanged other copy. Divergent edits or edit/delete conflicts block the whole run. Back up both versions and reconcile manually. History is local to this browser and origin, separate for each account, Drive folder and device folder. Clearing site data resets history.
 - Manual sync only. File contents are compared recursively. Empty folders, timestamps and permissions are not mirrored. Each file is limited to 64 MiB. Checks download Drive files multiple times, so use Wi-Fi. Google-native documents, shortcuts and duplicate names stop scanning. Changes apply individually. An interruption may leave partial changes. Preview again.
 - To share between Android and PC use the same Google account and Drive folder. Run Both ways on each device in turn. Never mirror two different devices into the same destination unless you intend to replace its contents.
 
