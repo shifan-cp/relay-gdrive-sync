@@ -5,7 +5,9 @@ os.chdir(Path(__file__).resolve().parent)
 class Relay(SimpleHTTPRequestHandler):
     extensions_map = {'.mjs':'text/javascript','.webmanifest':'application/manifest+json','.md':'text/plain; charset=utf-8'}
     def send_head(self):
-        if self.path.split('?')[0] not in {'/', '/index.html','/app.mjs','/plan.mjs','/sw.js','/manifest.webmanifest','/192.png','/512.png','/README.md'}:
+        if self.path in ('/privacy','/terms'):
+            self.path += '.html'
+        if self.path.split('?')[0] not in {'/', '/index.html','/app.mjs','/transfer.mjs','/folders.mjs','/jobs.mjs','/privacy.html','/terms.html','/plan.mjs','/sw.js','/manifest.webmanifest','/192.png','/512.png','/README.md'}:
             self.send_error(404)
             return
         return super().send_head()

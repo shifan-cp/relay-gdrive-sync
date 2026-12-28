@@ -1,16 +1,17 @@
 # Relay for Chrome on Android and PC
 
-## Open the app
+## Try the hosted app
 
-Open the deployed HTTPS URL in Chrome. Choose Add to Home screen or Install. A writable folder picker is required. For temporary access on Windows run Start.cmd with Python 3 and open http://localhost:8765.
+Open the deployment link from the operator in Chrome and click Sign in with Google using an invited account. No client ID or developer project is needed for testers. Choose Install or Add to Home screen if desired. Start with disposable folders and review the deletion preview.
 
-## Connect your own Google account
+## Operator setup
 
-1. In https://console.cloud.google.com/ create or choose a project. Enable Google Drive API in APIs & Services.
-2. In Google Auth Platform configure Branding and Audience. For personal testing choose External / Testing and add your own Google email as a test user. Under Data Access add https://www.googleapis.com/auth/drive and https://www.googleapis.com/auth/drive.appdata. This restricted permission covers the entire Drive because the app browses existing folders. Public distribution may require Google verification.
-3. Create a Web application OAuth client. Set the authorized JavaScript origin to your app origin and add the exact redirect URI shown under Set up Google sign-in (your origin plus /auth/callback).
-4. Run node build.mjs and npx wrangler deploy. In the Cloudflare Worker settings add GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET as encrypted secrets. Add SESSION_KEY as a random 32-byte value encoded in standard base64. Never commit any of these values. For temporary access only, enter the client ID in Relay.
-5. Sign in on each device. The Worker stores the refresh token in an encrypted Secure HttpOnly cookie for up to 30 days. Access tokens stay in page memory. Testing grants can expire after seven days. Sign out clears the cookie on this device. To revoke access use your Google account. Sign-out leaves local folder history and file hashes in this browser.
+1. Enable Google Drive API in a Google Cloud project. Set the Google Auth Platform audience to External and Testing. Add testers in Audience. Configure the support and developer email addresses under Branding.
+2. In Data Access add https://www.googleapis.com/auth/drive and https://www.googleapis.com/auth/drive.appdata. The first is restricted. The second enables private transfer storage.
+3. Create a Web application OAuth client. Register the exact HTTPS deployment origin followed by /auth/callback as the redirect URI. Keep downloaded JSON outside the repository.
+4. Run node build.mjs and npx wrangler@4.177.0 deploy. Add GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET as Cloudflare Worker secrets. Set SESSION_KEY once to a random 32-byte value encoded in standard base64. Never commit credentials. Open /auth/config on the deployment and confirm configured is true. Test sign-in, folder listing, reload and sign-out with an invited account.
+5. The public homepage links to /privacy and /terms. Review both pages before release. For a general public launch use a verified domain and follow Google's restricted-scope review process. Making the source public does not publish the Google consent screen.
+6. For local temporary login only, run Start.cmd with Python 3 and authorize http://localhost:8765 as a JavaScript origin. The production login uses a server redirect.
 
 ## Temporary device transfers
 

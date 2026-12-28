@@ -13,11 +13,12 @@
 #delivery label{display:block;font-size:14px;font-weight:600;margin-top:14px}
 #delivery h2{margin:22px 0 4px}#deliveryStatus,#deliveryLog{overflow-wrap:anywhere;white-space:pre-line;margin-top:12px;font-size:14px}
 #deliveryLog{max-height:180px;overflow:auto}#deliveryLog small{padding:6px 0;border-top:1px solid #e2eeea}
+#welcome #start{background:white;color:#18332f;border-radius:28px;font-weight:600}#welcome #start:disabled{cursor:default}#welcome footer, #workspace footer{margin:24px 0;text-align:center;font-size:14px}#welcome .about{text-align:left;padding:0 6px}#welcome .about p{margin:8px 0 14px}#welcome .about h2{margin:0}
 </style></head>
 <body><main id="welcome">
 <article><img src="192.png" width="74" alt=""><h1>Welcome to Relay</h1>
-<p>Sync a folder with Google Drive. Review every change before it happens.</p>
-<form method="post" action="/auth/login" id="signin"><button class="primary" id="start" disabled>Checking sign-in?</button></form></article>
+<p>Sync folders between your device and Google Drive, or send files between your phone and PC.</p>
+<form method="post" action="/auth/login" id="signin"><button class="primary" id="start" disabled>Checking sign-in...</button></form></article>
 <p role="status" id="notice"></p>
 <details id="setup" hidden><summary>Set up Google sign-in</summary>
 <p>For a single session, use a Google Web client ID authorized for this origin.</p><code id="origin"></code>
@@ -25,7 +26,9 @@
 <button id="save">Save client ID</button>
 <p>For persistent sign-in, configure the Worker with this Google redirect URI.</p><code id="redirect"></code>
 <p><a href="README.md">Setup guide</a></p></details>
-<small>Relay needs full Drive access to mirror existing folders. Only sign in on a device you trust.</small></main>
+<div class="about"><h2>What you can do</h2><p>Mirror a folder in one direction or sync edits both ways. Review updates and deletions before applying a sync. Transfers to a shared folder arrive automatically while Relay is open.</p>
+<h2>Why Relay asks for Drive access</h2><p>Full Drive access lets Relay list, read, replace and trash files in existing folders you choose. Private app storage holds the device list, shared folder names, transfers and receipts.</p>
+<p>Use Chrome on a trusted device. A one-way mirror permanently deletes extra files on the receiving device. Try a spare folder first.</p></div><footer><a href="/privacy">Privacy policy</a> &middot; <a href="/terms">Terms of use</a> &middot; <a href="https://myaccount.google.com/connections" target="_blank" rel="noopener noreferrer">Manage access</a></footer></main>
 <main hidden id="workspace"><header><img src="192.png" width="42" alt="">Relay<button id="login">Sign out</button></header>
 <div class="row" style="margin-bottom:24px"><div><small>Google account</small><strong id="account"></strong></div><button id="switch">Switch account</button></div>
 <details id="delivery"><summary>Send between devices</summary>
@@ -66,7 +69,7 @@
 <div class="row"><svg viewBox="0 0 24 24"><path d="M8 3h8l7 13-4 6H5l-4-6zM5 22 16 3M8 3l7 13M9 16h14"/></svg><div><small>Google Drive</small><strong id="remote">Choose a folder</strong></div><button id="cloud">Browse</button></div></section>
 <section><h2>Sync direction</h2><nav><button aria-pressed="true"><b>↑</b>To Drive</button><button><b>↓</b>To device</button><button><b>⇅</b>Both ways</button></nav><p id="hint"></p></section>
 <div id="editor"><button class="primary" id="saveJob">Save job</button><button id="preview">Preview now</button></div>
-<small>Keep Relay open during sync. Empty folders are left in place.</small></main>
+<small>Keep Relay open during sync. Empty folders are left in place.</small><footer><a href="/privacy">Privacy policy</a> &middot; <a href="/terms">Terms of use</a> &middot; <a href="https://myaccount.google.com/connections" target="_blank" rel="noopener noreferrer">Manage access</a></footer></main>
 <dialog id="modal"><h2 id="heading"></h2><div id="body"></div><button id="cancel">Cancel</button><button id="confirm">Apply</button></dialog>
 <script type="module" src="app.mjs"></script></body></html>
 

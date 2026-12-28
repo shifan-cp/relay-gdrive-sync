@@ -1,4 +1,5 @@
 const scope='https://www.googleapis.com/auth/drive'
+const scopes=[scope,scope+'.appdata']
 const enc=new TextEncoder()
 const encode=b=>btoa(String.fromCharCode(...new Uint8Array(b)))
 const decode=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0))
@@ -12,8 +13,8 @@ function reply(data,status=200,value){
 async function session(request,env,url){
  const configured=!!(env.GOOGLE_CLIENT_ID&&env.GOOGLE_CLIENT_SECRET&&env.SESSION_KEY)
  const action=url.pathname.slice(6)
- if(action==='config')return reply({configured})
- if(request.method!=='POST'&&!(action==='callback'&&request.method==='GET'))return reply({},405)
+ if(action==='config'&&request.method==='GET')return reply({configured})
+ if(request.method!==(action==='callback'?'GET':'POST'))return reply({},405)
  if(request.method==='POST'&&request.headers.get('Origin')!==url.origin)return reply({},403)
  if(action==='logout')return reply({},200,cookie())
  if(!configured)return reply({},503)
@@ -27,7 +28,7 @@ async function session(request,env,url){
  const redirect_uri=url.origin+'/auth/callback',client_id=env.GOOGLE_CLIENT_ID
  if(action==='login'){
   const state=crypto.randomUUID()
-  const params=new URLSearchParams({state,scope:scope+' '+scope+'.appdata',client_id,redirect_uri,response_type:'code',access_type:'offline',prompt:'consent select_account'})
+  const params=new URLSearchParams({state,scope:scopes.join(' '),client_id,redirect_uri,response_type:'code',access_type:'offline',prompt:'consent select_account'})
   return reply('https://accounts.google.com/o/oauth2/v2/auth?'+params,303,await seal({state},600))
  }
  let saved
@@ -50,7 +51,7 @@ async function session(request,env,url){
   return result.error==='invalid_grant'?reply({},401,cookie()):reply({},503)
  }
  if(callback){
-  if(!result.refresh_token||!result.scope?.split(' ').includes(scope))return reply('/?login=failed',303,cookie())
+  if(!result.refresh_token||!scopes.every(s=>result.scope?.split(' ').includes(s)))return reply('/?login=failed',303,cookie())
   return reply('/',303,await seal({refresh:result.refresh_token},30*86400))
  }
  return reply({token:result.access_token,seconds:result.expires_in})

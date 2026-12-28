@@ -101,9 +101,15 @@ async function initialize(){
  persistent=config.ok&&config.headers.get('content-type')?.includes('application/json')&&(await config.json()).configured
  start.disabled=false
  if(persistent){
-  start.textContent='Continue with Google'
-  notice(failed?'Google sign-in failed. Check Drive permissions and try again.':'Stay signed in on this device for up to 30 days.')
+  start.textContent='Sign in with Google'
+  notice(failed?'Sign-in did not finish. Use an invited account and allow both Drive permissions.':'Testing is open to invited Google accounts. You may need to sign in again after seven days.')
   if(!failed&&await renew())await showWorkspace()
+  return
+ }
+ if(!['localhost','127.0.0.1'].includes(location.hostname)){
+  start.disabled=true
+  start.textContent='Sign in with Google'
+  notice('Google sign-in is being set up. Please check back later.')
   return
  }
  $('setup').hidden=false
@@ -117,7 +123,7 @@ async function initialize(){
   localStorage.client=id
   location.reload()
  }
- start.textContent='Continue with Google'
+ start.textContent='Sign in with Google'
  notice('Persistent sign-in needs server setup. A client ID enables temporary access.')
  const script=document.createElement('script')
  script.src='https://accounts.google.com/gsi/client'
