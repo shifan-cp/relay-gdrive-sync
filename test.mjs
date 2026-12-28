@@ -91,3 +91,34 @@ for(const name of ['../file','a//b','/unsafe']){
  assert.equal(f.events.length,0)
 }
 console.log('Receipt ordering, retries, conflicts and failed transfer checks passed')
+
+import {address,intendedFor,destinationPath} from './transfer.mjs'
+const receiver={id:'desktop',name:'Home PC'}
+const registration={name:'home PC',appProperties:{kind:'inbox',device:'desktop'}}
+const duplicate={name:'HOME pc',appProperties:{kind:'inbox',device:'other'}}
+const waiting={...parcel,appProperties:{...parcel.appProperties,sender:'mobile',target:address(' Home PC ',[],'mobile')}}
+assert.equal(intendedFor(waiting,[],receiver),false)
+assert.equal(intendedFor(waiting,[registration],receiver),true)
+assert.equal(intendedFor(waiting,[registration],{...receiver,id:'other'}),false)
+assert.equal(intendedFor(waiting,[registration,duplicate],receiver),false)
+assert.throws(()=>address('home pc',[registration,duplicate],'mobile'))
+assert.equal(address('home pc',[registration],'mobile'),'desktop')
+assert.equal(destinationPath('Trips\\2026','pics/a.jpg'),'Trips/2026/pics/a.jpg')
+assert.equal(destinationPath('','a.jpg'),'a.jpg')
+for(const path of ['..','/system','x/../y','D:\\Files','//','abc/CON'])assert.throws(()=>destinationPath(path,'a.jpg'))
+const created=[]
+const directory={
+ async getDirectoryHandle(name,options){
+  assert.equal(options.create,true)
+  created.push(name)
+  return directory
+ },
+ async getFileHandle(){return {getFile:async()=> 'data'}}
+}
+const order=[]
+await deliver({...waiting,name:destinationPath('Photos/Trips','pics/a.jpg')},directory,{
+ device:waiting.appProperties.target,hash:digest,confirm:async()=>order.push('receipt'),remove:async()=>order.push('cleanup')
+})
+assert.deepEqual(created,['Photos','Trips','pics'])
+assert.deepEqual(order,['receipt','cleanup'])
+console.log('Offline addressing and nested folder delivery checks passed')

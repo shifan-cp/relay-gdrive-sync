@@ -14,7 +14,9 @@ Open the deployed HTTPS URL in Chrome. Choose Add to Home screen or Install. A w
 
 ## Temporary device transfers
 
-Sign in again on both devices with the same Google account and OAuth app to grant the app data scope. Under Send between devices, name the receiver and choose a dedicated writable inbox outside any mirrored folders. On the sender click Check now, choose the device, select files or a folder and send. Wait for queued confirmation before disconnecting.
+Sign in again on both devices with the same Google account and OAuth app to grant the app data scope. Under Send between devices, choose a registered device or select New or offline device and type a unique name. Enter a relative path such as Photos/Trips, select files or a folder and send. Relay creates missing subfolders inside the approved base folder. A blank path uses the base folder directly. Selected folders retain their names.
+
+On a new receiver open Send between devices, click Check now, select the pending name, and approve a dedicated writable base folder outside any mirrored folders. Chrome cannot grant remote access to another device's filesystem through Google sign-in. A named transfer is available to the first device on the same account that registers that unique name. For sensitive files, register the receiver first and select its specific device ID. Wait for queued confirmation before disconnecting.
 
 The receiving browser checks on startup, reconnect, foreground and every minute while visible. Open Relay again if Chrome suspended or closed it. Reconnect the inbox if folder permission expires. A conflicting file blocks only that file. Move it and check again. If a write was interrupted and left an empty file, move it before retrying.
 

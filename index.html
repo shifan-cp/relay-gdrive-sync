@@ -29,14 +29,18 @@
 <main hidden id="workspace"><header><img src="192.png" width="42" alt="">Relay<button id="login">Sign out</button></header>
 <div class="row" style="margin-bottom:24px"><div><small>Google account</small><strong id="account"></strong></div><button id="switch">Switch account</button></div>
 <details id="delivery"><summary>Send between devices</summary>
-<p>Use the same Google account on both devices. Set up the receiving device once before sending.</p>
+<p>Use the same Google account on both devices. The receiving device can be offline or set up later.</p>
 <h2>Receive on this device</h2>
+<select id="pendingNames" hidden aria-label="Pending device names"></select>
 <input id="deviceName" maxlength="55" placeholder="Device name, e.g. Home PC" aria-label="Device name">
-<button id="inbox">Choose inbox folder</button>
+<button id="inbox">Choose base folder</button>
 <p id="inboxPath"></p>
 <small>Use a dedicated folder outside your sync jobs. While Relay is open, incoming files save automatically. Existing files with different contents stay untouched.</small>
 <h2>Send a copy</h2>
 <select id="destination" aria-label="Receiving device"></select>
+<input id="newTarget" hidden maxlength="55" placeholder="Receiving device name, e.g. Home PC" aria-label="New receiving device name">
+<label>Folder inside the receiver?s base folder<input id="deliveryPath" placeholder="Photos/Trips (optional)"></label>
+<small>Missing folders are created on delivery. On a new device, open Relay, select the pending name and approve a base folder.</small>
 <button id="refreshDelivery">Check now</button>
 <label>Files<input type="file" multiple id="sendFiles"></label>
 <label>Or a folder<input type="file" multiple webkitdirectory id="sendFolder"></label>
