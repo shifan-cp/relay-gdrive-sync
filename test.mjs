@@ -122,3 +122,36 @@ await deliver({...waiting,name:destinationPath('Photos/Trips','pics/a.jpg')},dir
 assert.deepEqual(created,['Photos','Trips','pics'])
 assert.deepEqual(order,['receipt','cleanup'])
 console.log('Offline addressing and nested folder delivery checks passed')
+
+import {catalog,resolveInbox,folderPicker} from './folders.mjs'
+const mockDir=(name,entries=[])=>({
+ name,kind:'directory',queryPermission:async()=> 'granted',
+ async *values(){yield* entries}
+})
+const pcRoots=[
+ {id:'first',label:'C: Work',handle:mockDir('Work',[{kind:'file',name:'private.txt'}])},
+ {id:'second',label:'D: Photos',handle:mockDir('Photos',[mockDir('Trips',[mockDir('Beach')]),mockDir('Family')])}
+]
+const snapshot=await catalog(pcRoots)
+assert(!JSON.stringify(snapshot).includes('private.txt'))
+assert.deepEqual(snapshot.folders[1].children.map(r=>r.name),['Family','Trips'])
+const savedPC={folder:pcRoots[0].handle,roots:pcRoots}
+const routed={appProperties:{kind:'routed',root:'second'}}
+assert.equal(resolveInbox(savedPC,routed),pcRoots[1].handle)
+assert.throws(()=>resolveInbox({...savedPC,roots:pcRoots.slice(0,1)},routed))
+assert.equal(resolveInbox(savedPC,parcel),pcRoots[0].handle)
+const controls=[]
+globalThis.Option=class {constructor(text,value){this.text=text;this.value=value}}
+globalThis.document={createElement:()=>({setAttribute(){},add(){}})}
+const browser=folderPicker({replaceChildren(){controls.length=0},append(el){controls.push(el)}},{})
+browser.display(snapshot)
+for(const [i,value] of ['1','1','0'].entries()){
+ controls[i].value=value
+ controls[i].onchange()
+}
+assert.deepEqual(browser.get(),{root:'second',path:['Trips','Beach']})
+browser.reset()
+assert.equal(browser.get(),null)
+delete globalThis.document
+delete globalThis.Option
+console.log('Offline folder browser, multi-root routing and missing drive checks passed')

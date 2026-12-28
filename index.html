@@ -33,14 +33,17 @@
 <h2>Receive on this device</h2>
 <select id="pendingNames" hidden aria-label="Pending device names"></select>
 <input id="deviceName" maxlength="55" placeholder="Device name, e.g. Home PC" aria-label="Device name">
-<button id="inbox">Choose base folder</button>
+<input id="rootLabel" maxlength="60" aria-label="Shared folder label" placeholder="Optional label, e.g. D: Photos">
+<small>Share only folders you want to receive files in. Relay saves their subfolder names in your private Drive app storage. Chrome may block entire drives.</small>
+<button id="inbox">Add shared folder</button>
+<button id="publishFolders">Update list</button>
 <p id="inboxPath"></p>
-<small>Use a dedicated folder outside your sync jobs. While Relay is open, incoming files save automatically. Existing files with different contents stay untouched.</small>
+<small>Keep shared folders outside your mirrored jobs. While Relay is open, incoming files save automatically. Existing files with different contents stay untouched.</small>
 <h2>Send a copy</h2>
 <select id="destination" aria-label="Receiving device"></select>
 <input id="newTarget" hidden maxlength="55" placeholder="Receiving device name, e.g. Home PC" aria-label="New receiving device name">
-<label>Folder inside the receiver?s base folder<input id="deliveryPath" placeholder="Photos/Trips (optional)"></label>
-<small>Missing folders are created on delivery. On a new device, open Relay, select the pending name and approve a base folder.</small>
+<div id="folderPicker"></div><small id="folderStamp"></small>
+<small>Choose a folder from the last sync. Missing subfolders are recreated on delivery. A new device uses its first approved folder.</small>
 <button id="refreshDelivery">Check now</button>
 <label>Files<input type="file" multiple id="sendFiles"></label>
 <label>Or a folder<input type="file" multiple webkitdirectory id="sendFolder"></label>

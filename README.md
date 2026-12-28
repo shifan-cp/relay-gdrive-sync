@@ -14,9 +14,11 @@ Open the deployed HTTPS URL in Chrome. Choose Add to Home screen or Install. A w
 
 ## Temporary device transfers
 
-Sign in again on both devices with the same Google account and OAuth app to grant the app data scope. Under Send between devices, choose a registered device or select New or offline device and type a unique name. Enter a relative path such as Photos/Trips, select files or a folder and send. Relay creates missing subfolders inside the approved base folder. A blank path uses the base folder directly. Selected folders retain their names.
+Sign in again on both devices with the same Google account and OAuth app to grant the app data scope. On each receiver open Send between devices, name the device and choose Add shared folder. Repeat for each location. Optional labels such as C: Work and D: Photos identify approved folders. Chrome does not expose the full filesystem or automatically enumerate drives. Keep receiving folders separate from mirrors.
 
-On a new receiver open Send between devices, click Check now, select the pending name, and approve a dedicated writable base folder outside any mirrored folders. Chrome cannot grant remote access to another device's filesystem through Google sign-in. A named transfer is available to the first device on the same account that registers that unique name. For sensitive files, register the receiver first and select its specific device ID. Wait for queued confirmation before disconnecting.
+Relay saves the shared folder labels, subfolder names and update time in the same Google account's hidden Drive app storage. The folder list excludes files and local handles. It refreshes after adding folders, successful sync batches and incoming transfers. Use Update list after local changes. If a folder loses permission, reconnect it with Add shared folder.
+
+On the sender choose Check now, select a device and browse its last published folders even if it is offline. Pick a shared folder and then any subfolders. Missing subfolders are recreated when the file arrives. An unavailable shared folder leaves the transfer queued. The selected device must have published its list at least once. For a device that has never connected, New or offline device lets you queue files to a unique name. That receiver must choose the pending name and approve its first folder. No folder list is available until then.
 
 The receiving browser checks on startup, reconnect, foreground and every minute while visible. Open Relay again if Chrome suspended or closed it. Reconnect the inbox if folder permission expires. A conflicting file blocks only that file. Move it and check again. If a write was interrupted and left an empty file, move it before retrying.
 

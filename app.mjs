@@ -413,6 +413,7 @@ async function batch(selected){
  }
  say('Syncing...')
  await phase(ready,j=>j.commit())
+ try{await initDelivery.publish()}catch(e){say('Files synced. Folder list update failed. '+e.message);return}
  say('In sync | '+ready.length+(ready.length===1?' job | ':' jobs | ')+new Date().toLocaleTimeString())
 }
 function start(selected){
