@@ -1,0 +1,28 @@
+# Relay for Chrome on Android and PC
+
+## Open the app
+
+Open the deployed HTTPS URL in Chrome. Choose Add to Home screen or Install. A writable folder picker is required. For temporary access on Windows run Start.cmd with Python 3 and open http://localhost:8765.
+
+## Connect your own Google account
+
+1. In https://console.cloud.google.com/ create or choose a project. Enable Google Drive API in APIs & Services.
+2. In Google Auth Platform configure Branding and Audience. For personal testing choose External / Testing and add your own Google email as a test user. Under Data Access add https://www.googleapis.com/auth/drive. This restricted permission covers the entire Drive because the app browses existing folders. Public distribution may require Google verification.
+3. Create a Web application OAuth client. Set the authorized JavaScript origin to your app origin and add the exact redirect URI shown under Set up Google sign-in (your origin plus /auth/callback).
+4. Run node build.mjs and npx wrangler deploy. In the Cloudflare Worker settings add GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET as encrypted secrets. Add SESSION_KEY as a random 32-byte value encoded in standard base64. Never commit any of these values. For temporary access only, enter the client ID in Relay.
+5. Sign in on each device. The Worker stores the refresh token in an encrypted Secure HttpOnly cookie for up to 30 days. Access tokens stay in page memory. Testing grants can expire after seven days. Sign out clears the cookie on this device. To revoke access use your Google account. Sign-out leaves local folder history and file hashes in this browser.
+
+## Sync safely
+
+Try two disposable folders first. Add a file, preview and apply. Delete the source file and preview again to verify deletion. Keep the app open and avoid editing either folder during a run.
+
+- To Drive makes Drive match the device. To device makes the device match Drive. Destination-only files are deleted even on the first run. Device deletions are permanent. Drive files move to Trash.
+- Both ways merges on first use. After a successful sync, deleting one copy deletes the unchanged other copy. Divergent edits or edit/delete conflicts block the whole run. Back up both versions and reconcile manually. History is local to this browser and origin, retaining the last device folder per Drive folder. Clearing site data resets history.
+- Manual sync only. File contents are compared recursively. Empty folders, timestamps and permissions are not mirrored. Each file is limited to 64 MiB. Checks download Drive files multiple times, so use Wi-Fi. Google-native documents, shortcuts and duplicate names stop scanning. Changes apply individually. An interruption may leave partial changes. Preview again.
+- To share between Android and PC use the same Google account and Drive folder. Run Both ways on each device in turn. Never mirror two different devices into the same destination unless you intend to replace its contents.
+
+Developer check — node test.mjs
+
+## Production
+
+For automatic deployment on pushes to main, configure CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN in GitHub Actions repository secrets. Use a Workers Scripts Edit token scoped to the deployment account. Until configured, the workflow tests and builds only. For manual deployments run node test.mjs, node build.mjs and npx wrangler@4.177.0 deploy.
