@@ -15,7 +15,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - run: node test.mjs && node auth.test.mjs && node build.mjs
+      - run: npm ci --prefix ui-tests --ignore-scripts
+      - run: npm test && npm run test:ui && npm run build
       - name: Publish to Cloudflare
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}

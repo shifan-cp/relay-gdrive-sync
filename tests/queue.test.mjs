@@ -1,0 +1,116 @@
+import assert from 'node:assert/strict'
+import {createHash} from 'node:crypto'
+import {chunk,downloadChunks,fileDigest,presence,uploadChunks,uploadQueue} from '../web/queue.mjs'
+import {deliver} from '../web/transfer.mjs'
+
+const tick=()=>new Promise(resolve=>setImmediate(resolve))
+const signal=new AbortController().signal
+const data=new Uint8Array(65*1024**2+37).fill(9)
+const source=new Blob([data])
+const expected=createHash('sha256').update(data).digest('hex')
+assert.equal(await fileDigest(source),expected)
+assert.equal(await fileDigest(new Blob()),createHash('sha256').digest('hex'))
+assert.match(presence(100,150),/Recently online/)
+assert.match(presence(100,200000),/Likely offline/)
+assert.match(presence(undefined),/unknown/)
+
+const session={},uploaded=[]
+let opened=0,interrupted=false,received=0
+const open=async()=>{
+ opened++
+ return new Response(null,{headers:{location:'https://www.googleapis.com/upload/test'}})
+}
+async function request(url,{body,headers}){
+ const range=headers['Content-Range']
+ if(!range.includes('*')){
+  if(received===chunk&&!interrupted){interrupted=true;throw new TypeError('lost connection')}
+  assert.equal(range,'bytes '+received+'-'+(received+body.size-1)+'/'+source.size)
+  assert(body.size<=chunk)
+  received+=body.size
+  uploaded.push(body)
+ }else assert.equal(range,'bytes */'+source.size)
+ if(received===source.size)return Response.json({id:'done'})
+ return new Response(null,{status:308,headers:{range:'bytes=0-'+(received-1)}})
+}
+const upload=()=>uploadChunks(session,source,open,request,()=>{},signal)
+await assert.rejects(upload(),/lost connection/)
+assert.equal((await upload()).id,'done')
+assert.equal(opened,1)
+assert.equal(await fileDigest(new Blob(uploaded)),expected)
+
+const partial={}
+let calls=0
+const download=()=>downloadChunks(source,partial,async(start,end)=>{
+ if(++calls===2)throw Error('offline')
+ if(calls===3)assert.equal(start,chunk)
+ return source.slice(start,end+1)
+},()=>{},signal)
+await assert.rejects(download(),/offline/)
+assert.equal(await fileDigest(await download()),expected)
+assert.equal(partial.parts,undefined)
+
+let online=false,running=0,peak=0
+const waiting=new Map()
+const queue=uploadQueue(async(job,item,signal)=>{
+ signal.throwIfAborted()
+ running++
+ peak=Math.max(peak,running)
+ try{
+  await new Promise((resolve,reject)=>{
+   waiting.set(job.title,resolve)
+   signal.addEventListener('abort',()=>reject(signal.reason),{once:true})
+  })
+ }finally{running--}
+},()=>{},()=>online)
+const add=title=>queue.add({title,items:[{file:source}]})
+const a=add('Camera'),b=add('Documents'),c=add('Other')
+assert.equal(a.state,'Queued')
+online=true
+queue.reconnect()
+await tick()
+assert.equal(running,2)
+assert.equal(c.state,'Queued')
+queue.stop(a)
+await tick()
+assert.equal(a.state,'Paused')
+assert.equal(c.state,'Uploading')
+queue.stop(c,true)
+queue.resume(a)
+await tick()
+waiting.get('Camera')()
+waiting.get('Documents')()
+await tick()
+assert.equal(peak,2)
+assert.equal(a.state,'Uploaded')
+assert.equal(b.state,'Uploaded')
+assert.equal(c.state,'Cancelled')
+assert.equal(c.items.length,0)
+let attempts=0
+const order=[]
+const retry=uploadQueue(async(job,item)=>{
+ order.push(item.name)
+ if(++attempts===2)throw new TypeError('disconnected')
+},()=>{},()=>true)
+const folder=retry.add({items:['one','two','three'].map(name=>({name,file:source}))})
+await tick()
+assert.equal(folder.state,'Retrying')
+assert.equal(folder.done,1)
+retry.reconnect()
+await tick()
+assert.equal(folder.state,'Uploaded')
+assert.deepEqual(order,['one','two','two','three'])
+assert.equal(folder.bytes,source.size*3)
+
+const files=new Map([['photo.jpg','original']])
+const dir={async getFileHandle(name,options){
+ if(!files.has(name)&&!options?.create)throw new DOMException('missing','NotFoundError')
+ return {getFile:async()=>files.get(name),createWritable:async()=>({
+  write:async file=>files.set(name,file),close:async()=>{}
+ })}
+}}
+await deliver({name:'photo.jpg',id:'1234',size:source.size,appProperties:{
+ kind:'parcel',protocol:'relay-transfer-1',target:'pc',digest:expected
+}},dir,{device:'pc',copy:true,hash:fileDigest,download:async()=>source,confirm:async()=>{},remove:async()=>{}})
+assert.equal(files.get('photo.jpg'),'original')
+assert.equal(files.get('photo (Relay 1234).jpg'),source)
+console.log('Large file verification, interrupted transfers, parallel queue controls, presence and keep-both checks passed')

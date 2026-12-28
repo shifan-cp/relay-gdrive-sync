@@ -1,0 +1,5 @@
+# Run npm run setup and choose local development to generate .dev.vars.
+# Reference only. Never commit real values.
+GOOGLE_CLIENT_ID=""
+GOOGLE_CLIENT_SECRET=""
+SESSION_KEY=""
