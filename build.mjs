@@ -1,3 +1,3 @@
 import {mkdirSync,copyFileSync} from 'node:fs'
 mkdirSync('dist',{recursive:true})
-for(const file of ['index.html','app.mjs','plan.mjs','jobs.mjs','manifest.webmanifest','sw.js','192.png','512.png','README.md'])copyFileSync(file,'dist/'+file)
+for(const file of ['index.html','app.mjs','plan.mjs','jobs.mjs','transfer.mjs','manifest.webmanifest','sw.js','192.png','512.png','README.md'])copyFileSync(file,'dist/'+file)

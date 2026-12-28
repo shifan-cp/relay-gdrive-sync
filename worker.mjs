@@ -1,4 +1,4 @@
-﻿const scope='https://www.googleapis.com/auth/drive'
+const scope='https://www.googleapis.com/auth/drive'
 const enc=new TextEncoder()
 const encode=b=>btoa(String.fromCharCode(...new Uint8Array(b)))
 const decode=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0))
@@ -27,7 +27,7 @@ async function session(request,env,url){
  const redirect_uri=url.origin+'/auth/callback',client_id=env.GOOGLE_CLIENT_ID
  if(action==='login'){
   const state=crypto.randomUUID()
-  const params=new URLSearchParams({state,scope,client_id,redirect_uri,response_type:'code',access_type:'offline',prompt:'consent select_account'})
+  const params=new URLSearchParams({state,scope:scope+' '+scope+'.appdata',client_id,redirect_uri,response_type:'code',access_type:'offline',prompt:'consent select_account'})
   return reply('https://accounts.google.com/o/oauth2/v2/auth?'+params,303,await seal({state},600))
  }
  let saved

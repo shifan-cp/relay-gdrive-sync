@@ -10,6 +10,9 @@
 #jobs output{display:block;color:#087654;font-size:13px}
 #jobs h2{margin:0}#jobs input{width:auto;margin-right:10px;accent-color:#087654}#status{position:sticky;top:4px;background:#f1f5f3;z-index:2;max-height:6em;overflow:auto}#jobs{margin-bottom:24px}
 #editor{display:flex;gap:8px}#editor button{flex:1}
+#delivery label{display:block;font-size:14px;font-weight:600;margin-top:14px}
+#delivery h2{margin:22px 0 4px}#deliveryStatus,#deliveryLog{overflow-wrap:anywhere;white-space:pre-line;margin-top:12px;font-size:14px}
+#deliveryLog{max-height:180px;overflow:auto}#deliveryLog small{padding:6px 0;border-top:1px solid #e2eeea}
 </style></head>
 <body><main id="welcome">
 <article><img src="192.png" width="74" alt=""><h1>Welcome to Relay</h1>
@@ -25,11 +28,27 @@
 <small>Relay needs full Drive access to mirror existing folders. Only sign in on a device you trust.</small></main>
 <main hidden id="workspace"><header><img src="192.png" width="42" alt="">Relay<button id="login">Sign out</button></header>
 <div class="row" style="margin-bottom:24px"><div><small>Google account</small><strong id="account"></strong></div><button id="switch">Switch account</button></div>
+<details id="delivery"><summary>Send between devices</summary>
+<p>Use the same Google account on both devices. Set up the receiving device once before sending.</p>
+<h2>Receive on this device</h2>
+<input id="deviceName" maxlength="55" placeholder="Device name, e.g. Home PC" aria-label="Device name">
+<button id="inbox">Choose inbox folder</button>
+<p id="inboxPath"></p>
+<small>Use a dedicated folder outside your sync jobs. While Relay is open, incoming files save automatically. Existing files with different contents stay untouched.</small>
+<h2>Send a copy</h2>
+<select id="destination" aria-label="Receiving device"></select>
+<button id="refreshDelivery">Check now</button>
+<label>Files<input type="file" multiple id="sendFiles"></label>
+<label>Or a folder<input type="file" multiple webkitdirectory id="sendFolder"></label>
+<p>Up to 64 MiB per file. Relay deletes each temporary Drive copy after verifying delivery. Your originals stay on this device.</p>
+<button class="primary" id="queueFiles">Send to device</button>
+<div id="deliveryStatus" role="status"></div><div id="deliveryLog"></div>
+</details>
 <h1>Sync jobs</h1><p>Choose folders on this device and in Google Drive for each job.</p>
 <details><summary>Sync a PC and a phone</summary>
 <p>Use the same Google account and a dedicated Drive folder on both devices. Save one job on each device.</p>
-<strong>PC ? phone</strong><p>On the PC, choose To Drive and finish syncing. On the phone, choose To device and preview the download.</p>
-<strong>Phone ? PC</strong><p>On the phone, choose To Drive first. On the PC, choose To device.</p>
+<strong>PC &rarr; phone</strong><p>On the PC, choose To Drive and finish syncing. On the phone, choose To device and preview the download.</p>
+<strong>Phone &rarr; PC</strong><p>On the phone, choose To Drive first. On the PC, choose To device.</p>
 <strong>Edit on both</strong><p>Choose Both ways on each device. Sync the device with the newest changes first, then the other device. Repeat after edits.</p>
 <small>One-way jobs delete extra files at the destination. Keep Relay open during each run. Devices do not start each other automatically.</small></details>
 <div role="status" id="status"></div>

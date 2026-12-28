@@ -7,10 +7,18 @@ Open the deployed HTTPS URL in Chrome. Choose Add to Home screen or Install. A w
 ## Connect your own Google account
 
 1. In https://console.cloud.google.com/ create or choose a project. Enable Google Drive API in APIs & Services.
-2. In Google Auth Platform configure Branding and Audience. For personal testing choose External / Testing and add your own Google email as a test user. Under Data Access add https://www.googleapis.com/auth/drive. This restricted permission covers the entire Drive because the app browses existing folders. Public distribution may require Google verification.
+2. In Google Auth Platform configure Branding and Audience. For personal testing choose External / Testing and add your own Google email as a test user. Under Data Access add https://www.googleapis.com/auth/drive and https://www.googleapis.com/auth/drive.appdata. This restricted permission covers the entire Drive because the app browses existing folders. Public distribution may require Google verification.
 3. Create a Web application OAuth client. Set the authorized JavaScript origin to your app origin and add the exact redirect URI shown under Set up Google sign-in (your origin plus /auth/callback).
 4. Run node build.mjs and npx wrangler deploy. In the Cloudflare Worker settings add GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET as encrypted secrets. Add SESSION_KEY as a random 32-byte value encoded in standard base64. Never commit any of these values. For temporary access only, enter the client ID in Relay.
 5. Sign in on each device. The Worker stores the refresh token in an encrypted Secure HttpOnly cookie for up to 30 days. Access tokens stay in page memory. Testing grants can expire after seven days. Sign out clears the cookie on this device. To revoke access use your Google account. Sign-out leaves local folder history and file hashes in this browser.
+
+## Temporary device transfers
+
+Sign in again on both devices with the same Google account and OAuth app to grant the app data scope. Under Send between devices, name the receiver and choose a dedicated writable inbox outside any mirrored folders. On the sender click Check now, choose the device, select files or a folder and send. Wait for queued confirmation before disconnecting.
+
+The receiving browser checks on startup, reconnect, foreground and every minute while visible. Open Relay again if Chrome suspended or closed it. Reconnect the inbox if folder permission expires. A conflicting file blocks only that file. Move it and check again. If a write was interrupted and left an empty file, move it before retrying.
+
+Each upload uses hidden Drive application storage and counts toward quota. Relay checks the saved file against the SHA-256 digest, creates a receipt and permanently deletes only the temporary payload. Originals remain. Device registrations and small receipts containing filenames remain in app data. Undelivered uploads remain until received. Clearing browser storage removes this device's identity and can strand its pending transfers. Use normal sync jobs for ongoing mirrors.
 
 ## Multiple jobs and device transfers
 

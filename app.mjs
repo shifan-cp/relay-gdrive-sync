@@ -1,3 +1,4 @@
+import {transfers} from './transfer.mjs'
 import {parallel,independent} from './jobs.mjs'
 import {plan} from './plan.mjs'
 const $=id=>document.getElementById(id), say=s=>$('status').textContent=s
@@ -10,9 +11,11 @@ const db=await new Promise((resolve,reject)=>{
  r.onerror=()=>reject(r.error)
 })
 function historyFor(drive,value){
+ return storage(drive?[account.permissionId,drive.id]:[account.permissionId],value)
+}
+function storage(key,value){
  return new Promise((resolve,reject)=>{
  const tx=db.transaction('pairs','readwrite'),s=tx.objectStore('pairs')
- const key=drive?[account.permissionId,drive.id]:[account.permissionId]
  const r=value?s.put(value,key):s.get(key)
  tx.oncomplete=()=>resolve(r.result)
  tx.onabort=()=>reject(tx.error)
@@ -62,6 +65,7 @@ async function showWorkspace(){
 
  $('welcome').hidden=true
  $('workspace').hidden=false
+ await initDelivery(account.permissionId)
  say(window.showDirectoryPicker?'Choose a folder on each side.':unsupported)
 }
 async function renew(){
@@ -122,7 +126,7 @@ async function initialize(){
   e.preventDefault()
   if(!localStorage.client){$('setup').open=true;$('client').focus();return}
   if(!window.google?.accounts)return notice('Google sign-in unavailable. Check your connection and reload.')
-  google.accounts.oauth2.initTokenClient({client_id:localStorage.client,scope:'https://www.googleapis.com/auth/drive',prompt:'select_account',callback:async r=>{
+  google.accounts.oauth2.initTokenClient({client_id:localStorage.client,scope:'https://www.googleapis.com/auth/drive https://www.googleapis.com/auth/drive.appdata',prompt:'select_account',callback:async r=>{
    if(!r.access_token)return ($('workspace').hidden?notice:say)('Google sign-in failed.')
    account=token=drive=phone=null
    $('local').textContent=$('remote').textContent='Choose a folder'
@@ -160,6 +164,7 @@ async function request(url,options={},binary=false){
  const r=await fetch(url,{...options,cache:'no-store',headers:{Authorization:'Bearer '+token,...options.headers}})
  if(r.status===401)expires=0
  if(!r.ok)throw Error(r.status===401?'Reconnect Google by reloading.':(await r.json().catch(()=>null))?.error?.message||'Drive error '+r.status)
+ if(r.status===204)return null
  return binary?r.blob():r.json()
 }
 async function list(id,folders=false){
@@ -271,7 +276,7 @@ async function apply({path,toDrive},{left,right,dirs},{phone,drive}){
 
 let jobs=[],editing=null
 const outputs=new Map()
-const directions=['?','?','?']
+const directions=['\u2192','\u2190','\u21c4']
 const describe=j=>j.phone.name+' '+directions[j.mode]+' '+j.path
 function resetEditor(job){
  editing=job?.id
@@ -362,7 +367,7 @@ async function prepare(job){
   this.dirs=fresh.dirs
  },async commit(){
   for(const a of actions){
-   report(a.op+' ? '+a.path)
+   report(a.op+' | '+a.path)
    await apply(a,state,job)
   }
   if(actions.length)state=await scan(job,report)
@@ -370,7 +375,7 @@ async function prepare(job){
   const hashes=Object.fromEntries(Object.entries(state.left).map(([k,f])=>[k,f.hash]))
   pairs[index]={phone,hashes}
   await historyFor(drive,pairs)
-  report('In sync ? '+Object.keys(hashes).length+' files ? '+new Date().toLocaleTimeString())
+  report('In sync | '+Object.keys(hashes).length+' files ? '+new Date().toLocaleTimeString())
   return {ok:true}
  }}
 }
@@ -380,7 +385,7 @@ async function phase(items,fn){
  results.forEach((r,i)=>{
   if(r?.error){
    progress(items[i],r.error)
-   errors.push(items[i].title+' ? '+r.error)
+   errors.push(items[i].title+' | '+r.error)
   }
  })
  if(errors.length)throw Error(errors.join('\n'))
@@ -389,9 +394,9 @@ async function phase(items,fn){
 async function batch(selected){
  for(const job of selected){
   if(await job.phone.requestPermission({mode:'readwrite'})!=='granted')throw Error('Open Preview on '+job.title+' to grant folder access.')
-  progress(job,'Waiting?')
+  progress(job,'Waiting...')
  }
- say('Checking '+selected.length+(selected.length===1?' job?':' jobs?'))
+ say('Checking '+selected.length+(selected.length===1?' job...':' jobs...'))
  const ready=await phase(selected,prepare)
  await independent(ready)
  const actions=ready.flatMap(j=>j.actions)
@@ -399,16 +404,16 @@ async function batch(selected){
   const conflict=actions.some(a=>a.op==='Conflict')
   const pre=document.createElement('pre')
   const warning=conflict?'Resolve conflicts first. No jobs will run.':'Device deletions are permanent. Drive deletions go to Trash. Replacements overwrite files.'
-  pre.textContent=[$('account').textContent,warning,...ready.map(j=>[j.title,describe(j),...j.actions.map(a=>a.op+' ? '+a.path)].join('\n'))].join('\n\n')
+  pre.textContent=[$('account').textContent,warning,...ready.map(j=>[j.title,describe(j),...j.actions.map(a=>a.op+' | '+a.path)].join('\n'))].join('\n\n')
   say(actions.length+' changes found.')
   if(!await ask('Review '+actions.length+' changes',pre,conflict?null:'Apply changes')){say('No changes applied.');return}
-  say('Rechecking folders?')
+  say('Rechecking folders...')
   await phase(ready,j=>j.recheck())
   await independent(ready)
  }
- say('Syncing?')
+ say('Syncing...')
  await phase(ready,j=>j.commit())
- say('In sync ? '+ready.length+(ready.length===1?' job ? ':' jobs ? ')+new Date().toLocaleTimeString())
+ say('In sync | '+ready.length+(ready.length===1?' job | ':' jobs | ')+new Date().toLocaleTimeString())
 }
 function start(selected){
  return run(()=>navigator.locks.request('relay-sync',{ifAvailable:true},lock=>{
@@ -431,4 +436,8 @@ $('preview').onclick=()=>{
 if('serviceWorker' in navigator)navigator.serviceWorker.register('./sw.js')
 
 
+const initDelivery=transfers({api,request,hash,read,run,
+ store:(id,value)=>storage(['inbox',id,'v1'],value),
+ active:()=>!!token&&!busy&&!$('workspace').hidden
+})
 initialize().catch(()=>{$('notice').textContent='Unable to verify sign-in. Check your connection and reload.'})

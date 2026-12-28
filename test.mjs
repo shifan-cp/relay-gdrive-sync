@@ -45,3 +45,49 @@ for(const b of [job('camera','work'),job('camera/raw','work'),job('docs','photos
  await assert.rejects(independent([b,a]),/overlapping/)
 }
 console.log('Parallel execution, failure handling and folder overlap checks passed')
+
+import {deliver} from './transfer.mjs'
+import {createHash} from 'node:crypto'
+const digest=x=>createHash('sha256').update(x).digest('hex')
+const parcel={id:'temporary',name:'docs/file.txt',size:4,appProperties:{
+ protocol:'relay-transfer-1',kind:'parcel',digest:digest('data'),target:'pc'
+}}
+function fixture({existing,download='data',badWrite=false,ack=true}={}){
+ const events=[]
+ let saved=existing
+ const dir={
+  getDirectoryHandle:async()=>dir,
+  async getFileHandle(name,opts){
+   if(saved===undefined&&!opts?.create)throw new DOMException('missing','NotFoundError')
+   return {
+    getFile:async()=>{events.push('read');return saved},
+    createWritable:async()=>({
+     write:async v=>{events.push('write');saved=badWrite?'bad':v},
+     close:async()=>events.push('close')
+    })
+   }
+  }
+ }
+ const io={device:'pc',hash:digest,download:async()=>download,
+  confirm:async()=>{events.push('receipt');if(!ack)throw Error('offline')},
+  remove:async()=>events.push('delete')}
+ return {events,receive:(file=parcel)=>deliver(file,dir,io)}
+}
+const good=fixture()
+await good.receive()
+assert.deepEqual(good.events,['write','close','read','receipt','delete'])
+const retry=fixture({existing:'data'})
+await retry.receive()
+assert.deepEqual(retry.events,['read','receipt','delete'])
+for(const options of [{existing:'mine'},{badWrite:true},{download:'broken'},{ack:false}]){
+ const f=fixture(options)
+ await assert.rejects(f.receive())
+ assert(!f.events.includes('delete'))
+ if(options.existing)assert(!f.events.includes('write'))
+}
+for(const name of ['../file','a//b','/unsafe']){
+ const f=fixture()
+ await assert.rejects(f.receive({...parcel,name}))
+ assert.equal(f.events.length,0)
+}
+console.log('Receipt ordering, retries, conflicts and failed transfer checks passed')
