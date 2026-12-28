@@ -21,3 +21,27 @@ for(const r of [undefined,'A','C']){
  count++
 }
 console.log(count+' sync cases passed')
+
+import {parallel,independent} from './jobs.mjs'
+let active=0,peak=0
+const result=await parallel([1,2,3,4],async n=>{
+ peak=Math.max(peak,++active)
+ await new Promise(resolve=>setTimeout(resolve,5))
+ active--
+ if(n===2)throw Error('failed')
+ return n*2
+})
+assert.equal(peak,2)
+assert.deepEqual(result,[2,{error:'failed'},6,8])
+function job(path,id,children=[]){
+ return {title:path,phone:{path,async resolve(other){
+  return other.path===path?[]:other.path.startsWith(path+'/')?['child']:null
+ }},dirs:new Map([id,...children].map(k=>[k,k])),drive:{id}}
+}
+const a=job('camera','photos',['vacation'])
+await independent([a,job('docs','work')])
+for(const b of [job('camera','work'),job('camera/raw','work'),job('docs','photos'),job('docs','vacation')]){
+ await assert.rejects(independent([a,b]),/overlapping/)
+ await assert.rejects(independent([b,a]),/overlapping/)
+}
+console.log('Parallel execution, failure handling and folder overlap checks passed')

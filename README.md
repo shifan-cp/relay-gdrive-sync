@@ -12,6 +12,12 @@ Open the deployed HTTPS URL in Chrome. Choose Add to Home screen or Install. A w
 4. Run node build.mjs and npx wrangler deploy. In the Cloudflare Worker settings add GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET as encrypted secrets. Add SESSION_KEY as a random 32-byte value encoded in standard base64. Never commit any of these values. For temporary access only, enter the client ID in Relay.
 5. Sign in on each device. The Worker stores the refresh token in an encrypted Secure HttpOnly cookie for up to 30 days. Access tokens stay in page memory. Testing grants can expire after seven days. Sign out clears the cookie on this device. To revoke access use your Google account. Sign-out leaves local folder history and file hashes in this browser.
 
+## Multiple jobs and device transfers
+
+Save a named job for each local folder, Drive subfolder and direction. Saved jobs are local to this browser and Google account. Select jobs with the checkboxes and preview them together. Up to two independent jobs run at once. Overlapping folders are blocked within a batch. A failed transfer can leave changes in other jobs. Preview again to check the result. If Chrome needs permission again, use Preview on each job separately first.
+
+For PC to phone, use To Drive on the PC and To device on the phone with a dedicated shared My Drive folder. Run the upload first. For phone to PC reverse the roles. To edit on both, choose Both ways on each device and sync them in turn. Each device must run its own job manually. There is no direct peer-to-peer transfer or automatic cross-device scheduling.
+
 ## Sync safely
 
 Use Switch account to choose another Google account. In Google OAuth testing mode, add each account under Audience ? Test users. Use Change beside Google Drive to pick a different subfolder. Switching accounts clears both selections. The first two-way sync after upgrading from folder-only history merges the folders again.

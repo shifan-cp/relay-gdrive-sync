@@ -4,6 +4,12 @@
 <style>
 *{box-sizing:border-box}body{margin:0;background:#f1f5f3;color:#153535;font:16px/1.45 system-ui}main{max-width:540px;margin:auto;padding:24px 17px 50px}header,.row,summary{display:flex;align-items:center;gap:12px}header{font-size:23px;font-weight:750;letter-spacing:-1px;margin-bottom:28px}header img{border-radius:13px}header button,.row button{margin-left:auto}button,input,select{font:inherit;color:inherit;border-radius:13px;padding:12px;border:1px solid #cfddda;background:white;max-width:100%}button,summary{cursor:pointer;font-weight:650}button:disabled{opacity:.5;cursor:default}button:active{transform:scale(.98)}header button,.row button{font-size:14px;padding:10px 13px}h1{font-size:30px;letter-spacing:-1.3px;margin:0}p,small{color:#546d6b;font-size:14px;margin:5px 0 16px}section,details{padding:18px;border-radius:21px;background:white;margin:16px 0;box-shadow:0 3px 15px #173c3510}section:first-of-type{background:#102f32;color:white}section:first-of-type small{color:#b8d6d2}section:first-of-type button{background:#26484b;color:white;border-color:#476467}.row>div{flex:1;min-width:0;overflow-wrap:anywhere}.row+.row{border-top:1px solid #385457;padding-top:18px;margin-top:18px}.row svg{width:28px;stroke:#95f4c2;fill:none;stroke-width:1.7}small{display:block;margin:0}h2{font-size:16px;margin:0 0 14px}nav{display:grid;grid-template-columns:repeat(3,1fr);gap:7px}nav button{padding:10px 0;font-size:13px}nav b{display:block;font-size:23px}button[aria-pressed=true]{background:#def9ec;border-color:#128258;color:#096341}#hint{margin:14px 0 0}.primary{width:100%;background:#087654;color:white;border:none;padding:16px}summary{justify-content:space-between;font-size:14px}summary:after{content:'+'}details[open] summary:after{content:'−'}input,select{width:100%;margin:9px 0}#status{margin:14px 0;white-space:pre-line;overflow-wrap:anywhere;font-size:14px}dialog{width:min(94%,480px);border:none;border-radius:20px;color:inherit}dialog::backdrop{background:#09242999}pre{max-height:42vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}dialog button{margin:4px}a{color:#076d50}
 [hidden]{display:none!important}#welcome{padding-top:8vh;text-align:center}#welcome article{background:#102f32;color:white;border-radius:28px;padding:36px 22px}#welcome article p{color:#c9e0da;margin:12px auto 25px;max-width:300px}#welcome img{border-radius:20px}#welcome .primary{background:#abf5cf;color:#103431}#welcome details{text-align:left}#welcome code{overflow-wrap:anywhere}#notice{margin-top:18px}#welcome small{margin-top:20px}
+#jobs article{background:white;border-radius:16px;padding:14px;margin:10px 0;overflow-wrap:anywhere}
+#jobs button,#saveJob,#preview{font-size:14px;padding:10px 12px}
+#jobs button{margin:10px 6px 0 0}
+#jobs output{display:block;color:#087654;font-size:13px}
+#jobs h2{margin:0}#jobs input{width:auto;margin-right:10px;accent-color:#087654}#status{position:sticky;top:4px;background:#f1f5f3;z-index:2;max-height:6em;overflow:auto}#jobs{margin-bottom:24px}
+#editor{display:flex;gap:8px}#editor button{flex:1}
 </style></head>
 <body><main id="welcome">
 <article><img src="192.png" width="74" alt=""><h1>Welcome to Relay</h1>
@@ -19,11 +25,21 @@
 <small>Relay needs full Drive access to mirror existing folders. Only sign in on a device you trust.</small></main>
 <main hidden id="workspace"><header><img src="192.png" width="42" alt="">Relay<button id="login">Sign out</button></header>
 <div class="row" style="margin-bottom:24px"><div><small>Google account</small><strong id="account"></strong></div><button id="switch">Switch account</button></div>
-<h1>Folder sync</h1><p>Keep a local folder and Google Drive in sync.</p>
+<h1>Sync jobs</h1><p>Choose folders on this device and in Google Drive for each job.</p>
+<details><summary>Sync a PC and a phone</summary>
+<p>Use the same Google account and a dedicated Drive folder on both devices. Save one job on each device.</p>
+<strong>PC ? phone</strong><p>On the PC, choose To Drive and finish syncing. On the phone, choose To device and preview the download.</p>
+<strong>Phone ? PC</strong><p>On the phone, choose To Drive first. On the PC, choose To device.</p>
+<strong>Edit on both</strong><p>Choose Both ways on each device. Sync the device with the newest changes first, then the other device. Repeat after edits.</p>
+<small>One-way jobs delete extra files at the destination. Keep Relay open during each run. Devices do not start each other automatically.</small></details>
+<div role="status" id="status"></div>
+<div id="jobs" hidden><div id="cards"></div><button id="all" class="primary">Preview all jobs</button></div>
+<div class="row"><h2 id="formTitle">New job</h2><button id="reset" hidden>Cancel edit</button></div>
+<input id="name" maxlength="70" aria-label="Job name" placeholder="Job name (optional)">
 <section><div class="row"><svg viewBox="0 0 24 24"><rect x="5" y="1" width="14" height="22" rx="3"/><path d="M10 19h4"/></svg><div><small>On this device</small><strong id="local">Choose a folder</strong></div><button id="pick">Browse</button></div>
 <div class="row"><svg viewBox="0 0 24 24"><path d="M8 3h8l7 13-4 6H5l-4-6zM5 22 16 3M8 3l7 13M9 16h14"/></svg><div><small>Google Drive</small><strong id="remote">Choose a folder</strong></div><button id="cloud">Browse</button></div></section>
 <section><h2>Sync direction</h2><nav><button aria-pressed="true"><b>↑</b>To Drive</button><button><b>↓</b>To device</button><button><b>⇅</b>Both ways</button></nav><p id="hint"></p></section>
-<button class="primary" id="preview">Preview changes</button><div role="status" id="status"></div>
+<div id="editor"><button class="primary" id="saveJob">Save job</button><button id="preview">Preview now</button></div>
 <small>Keep Relay open during sync. Empty folders are left in place.</small></main>
 <dialog id="modal"><h2 id="heading"></h2><div id="body"></div><button id="cancel">Cancel</button><button id="confirm">Apply</button></dialog>
 <script type="module" src="app.mjs"></script></body></html>
