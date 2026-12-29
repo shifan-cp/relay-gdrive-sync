@@ -66,12 +66,12 @@ Open **Home → Transfer inbox** on the receiving computer to see waiting transf
 2. In **Profile**, give each device a different name, such as Laptop and Phone. Save both profiles. **Check access** tests reads. Use a small sample file to test the full transfer.
 3. On Laptop, open **Send**. Select **This device**, then **Phone**. Choose **Refresh** if the receiver is missing.
 
-| Name each device | Choose the sender and receiver |
+| Name each device | Select files and check the send limit |
 | --- | --- |
-| <img src="./docs/screenshots/profile.png" width="285" alt="Profile showing the device name Laptop and Save profile button"> | <img src="./docs/screenshots/send.png" width="285" alt="Send screen with Laptop, Phone and the transfer Drive selected"> |
+| <img src="./docs/screenshots/profile.png" width="285" alt="Profile showing the device name Laptop and Save profile button"> | <img src="./docs/screenshots/send.png" width="285" alt="Send screen with two files selected and the 100 GiB total limit per send"> |
 
 4. Select a transfer account and **Choose Drive folder**. Open a private folder and press **Use this folder**. Anyone with access to the parent folder may see the copies.
-5. Add files or a folder and press **Send**. Keep the laptop awake and the tab open until **Activity** shows **Uploaded**.
+5. Add files or a folder, up to **100 GiB total**, and press **Send**. Keep the laptop awake and the tab open until **Activity** shows **Uploaded**.
 6. Open Relay on Phone. Select **Choose download folder** to save into an existing device folder. To wait, select **Later** and return to **Activity → Downloads → Download files**.
 
 | Choose where Drive holds the copies | Save on the receiving device |
