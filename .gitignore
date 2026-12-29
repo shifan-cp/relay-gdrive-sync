@@ -27,3 +27,6 @@ key.properties
 .aws/
 *.env
 *.log
+android/out/
+*.apk
+*.idsig

@@ -1,0 +1,30 @@
+package io.github.shifancp.relay;
+
+import java.io.*;
+import java.util.*;
+
+public final class TransferTest {
+    public static void main(String[] args) throws Exception {
+        byte[] data = new byte[1048577];
+        new Random(42).nextBytes(data);
+        for (long size : new long[]{-1, data.length, 0}) {
+            byte[] expected = size == 0 ? new byte[0] : data;
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            Transfer.copy(new ByteArrayInputStream(expected),out,size,() -> false,
+                count -> { if (count != out.size()) throw new AssertionError(); });
+            if (!Arrays.equals(expected,out.toByteArray())) throw new AssertionError();
+        }
+        ByteArrayOutputStream partial = new ByteArrayOutputStream();
+        try {
+            Transfer.copy(new ByteArrayInputStream(data),partial,-1,() -> partial.size()>0,n -> {});
+            throw new AssertionError();
+        } catch (InterruptedIOException expected) {
+            if (partial.size() >= data.length) throw new AssertionError();
+        }
+        try {
+            Transfer.copy(new ByteArrayInputStream(data),new ByteArrayOutputStream(),data.length+1,() -> false,n -> {});
+            throw new AssertionError();
+        } catch (EOFException expected) {}
+        System.out.println("Copy, unknown size, empty file, cancellation and truncation checks passed.");
+    }
+}

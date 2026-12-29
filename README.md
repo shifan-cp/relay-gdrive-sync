@@ -21,10 +21,12 @@ Relay uses your Google Drive to carry files between devices. Once the upload fin
 | Platform | Availability | How to get it |
 | --- | --- | --- |
 | Web | Available for invited accounts | [Open Relay](https://relay-gdrive-sync.olog2n.workers.dev/) or [host your own copy](#set-up-your-own-relay) |
-| Android | Proposed | No APK available yet |
+| Android 8.0+ | Early access | [Download Relay 0.1.0 APK](https://github.com/shifan-cp/relay-gdrive-sync/releases/download/android-v0.1.0/Relay-0.1.0.apk) |
 | Windows | Proposed | No installer available yet |
 
-Keep the sending device awake and the browser tab open until **Activity** shows **Uploaded**. Background transfers are a goal for the native apps.
+**Android** · Tap **Choose file**, select a file, then **Choose destination & copy**. Pick Google Drive in the system file picker to upload, or choose Drive as the source to download. Allow notifications to track or cancel a background copy. Check Drive for final sync status. [Android installation and limitations](./android/README.md)
+
+**Web** · Device-to-device transfers and folder pairs open in the browser. Keep the sending device awake and the tab open until **Activity** shows **Uploaded**.
 
 Check [GitHub Releases](https://github.com/shifan-cp/relay-gdrive-sync/releases) for future version notes and downloads. While this repository is private, only people with repository access can see its releases.
 

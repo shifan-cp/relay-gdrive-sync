@@ -1,0 +1,43 @@
+name: Android smoke test
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['android/**', '.github/workflows/android.yml']
+permissions:
+  contents: read
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Prepare Android 15
+        run: |
+          sudo chown "$USER" /dev/kvm
+          sdkmanager 'platforms;android-35' 'build-tools;35.0.0' 'system-images;android-35;google_apis;x86_64' 'emulator' >/dev/null
+          echo no | avdmanager create avd -n relay -k 'system-images;android-35;google_apis;x86_64'
+          "$ANDROID_HOME/emulator/emulator" -avd relay -no-window -no-audio -no-snapshot -gpu swiftshader_indirect -no-boot-anim > "$RUNNER_TEMP/emulator.log" 2>&1 &
+      - name: Compile with a temporary test key
+        run: |
+          export RELAY_KEYSTORE="$RUNNER_TEMP/test.p12"
+          export RELAY_SIGN_PASSWORD="$(openssl rand -hex 24)"
+          keytool -genkeypair -keystore "$RELAY_KEYSTORE" -storepass:env RELAY_SIGN_PASSWORD -alias ci -keyalg RSA -dname CN=Test -validity 1
+          pwsh -File android/build.ps1
+      - name: Install and open the app
+        run: |
+          timeout 240 adb wait-for-device
+          timeout 240 bash -c 'until adb shell getprop sys.boot_completed | grep -q 1; do sleep 3; done'
+          adb install android/out/Relay.apk
+          adb shell input keyevent 82
+          adb shell am start -W -n io.github.shifancp.relay/.MainActivity
+          sleep 3
+          adb shell uiautomator dump /sdcard/relay.xml
+          adb shell cat /sdcard/relay.xml | grep -q 'Choose file'
+          adb shell pidof io.github.shifancp.relay
+      - if: failure()
+        run: |
+          tail -30 "$RUNNER_TEMP/emulator.log" || true
+          timeout 10 adb logcat -d -s AndroidRuntime:E || true
