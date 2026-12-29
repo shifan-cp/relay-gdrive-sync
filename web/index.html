@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <meta name="author" content="Shifan Cp" />
-    <title>Relay · One-way file transfers</title>
+    <title>Relay · Files across devices</title>
     <meta name="theme-color" content="#102f32" />
     <link rel="manifest" href="manifest.webmanifest" />
     <link rel="icon" href="192.png" />
@@ -14,8 +14,8 @@
     <main id="welcome">
       <article>
         <img src="192.png" width="74" alt="" />
-        <h1>Welcome to Relay</h1>
-        <p>Send files between devices or copy folder updates in one direction with Google Drive.</p>
+        <h1>Relay</h1>
+        <p>Sign in with the same Google account on your phone and computer to send files and folders.</p>
         <form method="post" action="/auth/login" id="signin">
           <button class="primary" id="start" disabled>Checking sign-in...</button>
         </form>
@@ -83,10 +83,17 @@
         <h1>Sync overview</h1>
         <article class="panel">
           <h2>Transfer inbox</h2>
+          <small id="cleanupStatus" role="status"></small>
           <div id="waitingQueue" aria-live="polite"></div>
           <small>Sign in with the same primary email on both devices. Only the sender needs the storage Drive.</small>
           <p id="receiveHelp">Save a device name in Profile, then select it on your phone.</p>
           <button class="primary" id="checkIncoming">Check incoming files</button>
+          <details><summary>Automatic downloads</summary>
+            <p>Save incoming transfers while Relay is open. Choose a separate folder. Verified Relay temporary copies move to Drive trash.</p>
+            <button id="autoFolder">Choose automatic download folder</button>
+            <button id="disableAuto" hidden>Stop automatic downloads</button>
+            <small id="autoStatus"></small>
+          </details>
           <details id="receiveExtra">
             <summary>Missing a file from another Drive?</summary>
             <p>Check the device name and six-character ID on the sender. For an older browser transfer, choose Enable primary account download in Activity on the sending device. For a restricted Android transfer, share the file with your primary email in Drive and check again.</p>
@@ -186,7 +193,7 @@
                     <option value="personal">My own Google Drive</option>
                     <option value="temporary">Relay temporary storage</option>
                   </select>
-                  <small id="temporaryInfo" hidden>Relay’s operator can access the stored bytes. Use Chrome or Edge on the PC to save the files. Keep your originals.</small>
+                  <small id="temporaryInfo" hidden>Relay’s operator can access the stored bytes. After a verified download, Relay moves the temporary copy to trash. Keep your originals.</small>
                 </label>
                 <div class="locationBox" id="storageChoice">
                   <div id="accountPicker">
@@ -211,7 +218,9 @@
                   <small>Visible in your private Relay inbox on both devices.</small>
                 </label>
                 <label>Files<input type="file" multiple id="sendFiles" /></label>
-                <button id="chooseSourceFolder">Choose device folder</button>
+                <button id="chooseSourceFolder">Send a whole folder</button>
+                <label id="syncLabel" hidden><input type="checkbox" id="syncChanges" /> Sync changes only</label>
+                <small id="syncHelp" hidden>Use the same folder name on both devices. Send again to sync edits. Different versions stay separate. Deletions stay local.</small>
                 <small id="sourceFolderPath"></small
                 ><button id="clearSourceFolder" hidden>Remove selection</button>
                 <details id="sendFolderLabel">

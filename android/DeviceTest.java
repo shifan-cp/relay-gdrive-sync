@@ -78,6 +78,9 @@ public class DeviceTest extends Instrumentation {
             JSONObject notice=new JSONObject(receipt);
             require(notice.getString("description").equals("Weekend notes"));
             require(notice.getJSONObject("appProperties").getString("temporary").equals("yes"));
+            ByteArrayOutputStream received=new ByteArrayOutputStream();
+            relay.fetchFile("primary","remote",true,data.length,received,()->false,n->require(n<=data.length));
+            require(Arrays.equals(received.toByteArray(),data));
             relay.logout();
             result.putString("result","RELAY_TRANSFER_PASSED");
             finish(-1,result);
@@ -90,6 +93,7 @@ public class DeviceTest extends Instrumentation {
     static final class Mock extends HttpURLConnection {
         final ByteArrayOutputStream body=new ByteArrayOutputStream();
         String response;
+        byte[] download;
         Mock(URL url){super(url);}
         public void disconnect(){}
         public boolean usingProxy(){return false;}
@@ -101,7 +105,7 @@ public class DeviceTest extends Instrumentation {
             if(key.equals("Range") && offset>0)return "bytes=0-"+(offset-1);
             return null;
         }
-        public InputStream getInputStream(){return new ByteArrayInputStream(response.getBytes(UTF_8));}
+        public InputStream getInputStream(){return new ByteArrayInputStream(download==null?response.getBytes(UTF_8):download);}
         public int getResponseCode() throws IOException {
             // Reading status and then parsing the body uses the same HTTP response.
             if (response!=null) return 200;
@@ -134,6 +138,13 @@ public class DeviceTest extends Instrumentation {
                     }
                     if(temporary)require(auth==null && "test-ticket".equals(getRequestProperty("X-Relay-Ticket")));
                     else require((fallbackUsed?"Bearer primary":"Bearer storage").equals(auth));
+                    String range=getRequestProperty("X-Relay-Range");
+                    if(temporary && range!=null){
+                        require("primary".equals(getRequestProperty("X-Relay-Session")));
+                        String[] bounds=range.substring(6).split("-");
+                        download=Arrays.copyOfRange(data,Integer.parseInt(bounds[0]),Integer.parseInt(bounds[1])+1);
+                        return 206;
+                    }
                     if(body.size()==0) { retried=true; return temporary?200:308; }
                     byte[] chunk=body.toByteArray();
                     for(int i=0;i<chunk.length;i++)require(chunk[i]==data[offset+i]);

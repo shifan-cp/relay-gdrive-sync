@@ -9,6 +9,9 @@ public final class TransferTest {
             !Transfer.openError(true,507,"quota").contains("full") ||
             !Transfer.openError(true,401,null).contains("sign in") ||
             Transfer.openError(true,503,"private").contains("private")) throw new AssertionError();
+        for(String bad:new String[]{"..",".","a/b","a\\b","con.txt","a.","a ","","a:b","nul"})
+            if(Transfer.validName(bad))throw new AssertionError(bad);
+        if(!Transfer.validName("Pictures 2026"))throw new AssertionError();
         byte[] data = new byte[1048577];
         new Random(42).nextBytes(data);
         for (long size : new long[]{-1, data.length, 0}) {

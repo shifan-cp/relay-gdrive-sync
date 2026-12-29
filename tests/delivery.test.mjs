@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict'
-import { deliver, confirmedDelivery } from '../web/transfer.mjs'
+import { deliver, confirmedDelivery, folderHistory } from '../web/transfer.mjs'
 import { createHash } from 'node:crypto'
 const digest = (x) => createHash('sha256').update(x).digest('hex')
+const history=folderHistory([
+  ['phone','pc','one'],['pc','phone','two'],['other','pc','unrelated']
+].map(([sender,target,digest])=>({name:'Photos/a.jpg',appProperties:{sender,target,digest,kind:'mobile',sync:'yes'}})), 'phone','pc')
+assert.deepEqual([...history.get('Photos/a.jpg')],['one','two'])
 const parcel = {
   id: 'temporary',
   name: 'docs/file.txt',

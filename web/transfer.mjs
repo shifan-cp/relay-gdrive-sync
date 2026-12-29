@@ -63,6 +63,16 @@ function pathParts(path) {
     throw Error('Use folder and file names valid on both PC and phone.')
   return parts
 }
+export function folderHistory(rows, local, peer) {
+  const known = new Map()
+  for (const {name,appProperties:p} of rows) {
+    if (!['mobile','delivery'].includes(p.kind) || p.sync !== 'yes' ||
+        !((p.sender === local && p.target === peer) || (p.sender === peer && p.target === local))) continue
+    if (!known.has(name)) known.set(name,new Set())
+    known.get(name).add(p.digest)
+  }
+  return known
+}
 export function destinationPath(folder, file) {
   const prefix = folder.trim().replaceAll('\\', '/').replace(/\/+$/, '')
   if (folder.trim() && !prefix) throw Error('Enter a relative folder path.')
@@ -707,6 +717,11 @@ export function transfers({
       ...extra
     }, null, undefined, space, request, file.description)
     if (!receipt.id || receipt.appProperties?.parcel !== file.id) throw Error('Receipt not confirmed.')
+    if (!manual && p.temporary === 'yes') {
+      try {
+        await storageRequest('open', JSON.stringify({operation:'cleanup',id:file.id,receipt:receipt.id}), new AbortController().signal)
+      } catch { $('cleanupStatus').textContent = 'Saved and verified. Temporary cleanup pending.' }
+    }
   }
   async function check() {
     const rows = await records()
@@ -758,7 +773,9 @@ export function transfers({
     const chosen = requestedBatch
     requestedBatch = null
     // With multiple incoming transfers, let the receiver choose which to open.
-    if (groups.size > 1)
+    const automatic = self.downloadFolder && await self.downloadFolder.queryPermission({mode:'readwrite'}) === 'granted'
+    if (self.downloadFolder && !automatic) $('autoStatus').textContent = 'Choose the folder again to renew write access.'
+    if (!automatic && groups.size > 1)
       for (const key of groups.keys()) if (key !== chosen) deferred.add(key)
     for (const [key, items] of groups) {
       if (destinations.has(key) || deferred.has(key) || paused.has(key)) continue
@@ -768,7 +785,7 @@ export function transfers({
         'another device'
       deferred.add(key)
       try {
-        const folder = await offerDownload(sender, items)
+        const folder = automatic ? self.downloadFolder : await offerDownload(sender, items)
         if (!folder) continue
         if (folder === 'manual') {
           for (const item of items) {
@@ -840,6 +857,15 @@ export function transfers({
           view.bar.value = ++done
         } catch (e) {
           if (signal.aborted) return
+          if (e.conflict && item.appProperties.sync === 'yes' && !copies.has(item.id)) {
+            copies.add(item.id)
+            try {
+              await receive(item,rows,()=>{},signal)
+              delivered++
+              view.bar.value=++done
+              continue
+            } catch (retryError) { e=retryError }
+          }
           if (e.conflict && !copies.has(item.id)) conflicts.push(item.id)
           errors.push(item.name + ' - ' + e.message)
           view.bar.value = done
@@ -885,7 +911,7 @@ export function transfers({
     })
   }
   function poll() {
-    if (navigator.onLine && document.visibilityState === 'visible' && self) locked(check)
+    if (navigator.onLine && (document.visibilityState === 'visible' || self?.downloadFolder) && self) locked(check)
   }
   $('refreshActivity').onclick = $('refreshDelivery').onclick = () => locked(check)
   function clearLocation() {
@@ -935,12 +961,15 @@ export function transfers({
       sourceFiles = selected
       $('sourceFolderPath').textContent =
         dir.name + ' · ' + fileCount(selected.length) + ' including subfolders'
+      $('syncLabel').hidden = $('syncHelp').hidden = false
       $('clearSourceFolder').hidden = false
       $('sendFolder').value = ''
     })
   $('clearSourceFolder').onclick = () => {
     sourceFiles = []
     $('sourceFolderPath').textContent = ''
+    $('syncLabel').hidden = $('syncHelp').hidden = true
+    $('syncChanges').checked = false
     $('clearSourceFolder').hidden = true
   }
   $('sendFolder').onchange = () => {
@@ -1044,6 +1073,20 @@ export function transfers({
         if (!primaryEmail) throw Error('Sign in again to confirm your primary email.')
         if (!await confirmShare(primaryEmail, files.length)) return
       }
+      const sync = !direct && !$('syncLabel').hidden && $('syncChanges').checked
+      let items = files.map((file,i) => ({file,name:paths[i],id:crypto.randomUUID()}))
+      if (sync) {
+        if (!registration || firstManaged) throw Error('Select a registered receiver and one whole folder for sync.')
+        const known=folderHistory(await listRecords(space),self.id,target)
+        const changed=[]
+        for (const item of items) {
+          status('Comparing '+item.name)
+          item.digest=await fileDigest(item.file,new AbortController().signal)
+          if (!known.get(item.name)?.has(item.digest)) changed.push(item)
+        }
+        if (!changed.length) return status('No new file versions to send.')
+        items=changed
+      }
       const job = queue.add({
         temporary,
         description: direct ? '' : $('transferDescription').value.trim().slice(0, 240),
@@ -1059,8 +1102,8 @@ export function transfers({
         drive: direct ? location : null,
         client: location.client,
         parent: location.id,
-        properties: { kind: 'parcel', target, ...(temporary ? { temporary: 'yes' } : {}) },
-        items: files.map((file, i) => ({ file, name: paths[i], id: crypto.randomUUID() }))
+        properties: { kind: 'parcel', target, ...(sync ? {sync:'yes'} : {}), ...(temporary ? { temporary: 'yes' } : {}) },
+        items
       })
       $('transferDescription').value = ''
       $('sendFiles').value = $('sendFolder').value = $('fileGroup').value = ''
@@ -1069,7 +1112,7 @@ export function transfers({
       showTarget()
       status(
         'Added ' +
-          fileCount(files.length) +
+          fileCount(items.length) +
           (direct ? '' : ' · ID ' + job.id) + '. Open Activity for progress.'
       )
     })
@@ -1102,6 +1145,25 @@ export function transfers({
   })
   document.addEventListener('visibilitychange', poll)
   setInterval(poll, 60000)
+  function showAutomatic() {
+    $('autoStatus').textContent = self?.downloadFolder ? 'Saving to ' + self.downloadFolder.name : 'Ask before saving'
+    $('disableAuto').hidden = !self?.downloadFolder
+  }
+  $('autoFolder').onclick = () => locked(async () => {
+    const folder = await pickFolder('readwrite')
+    await checkInbox({handle:folder,label:folder.name})
+    await store(account, {...self,downloadFolder:folder})
+    self.downloadFolder=folder
+    deferred.clear()
+    showAutomatic()
+    await check()
+  })
+  $('disableAuto').onclick = () => locked(async () => {
+    delete self.downloadFolder
+    await store(account,self)
+    destinations.clear()
+    showAutomatic()
+  })
   const init = async (id, user = {}) => {
     paused.clear()
     destinations.clear()
@@ -1143,6 +1205,7 @@ export function transfers({
     $('outgoing').replaceChildren()
     status('')
     self = await store(id)
+    showAutomatic()
     if (!self) {
       self = { id: crypto.randomUUID() }
       await store(id, self)
@@ -1154,6 +1217,7 @@ export function transfers({
     }
     display()
     render([])
+    if(self.downloadFolder) setTimeout(poll,1500)
     poll()
   }
   init.identity = () => self
@@ -1189,6 +1253,6 @@ export function transfers({
     }
   }
   init.refresh = async () => render(await records())
-  init.roots = () => Array.from(destinations.values(), (handle) => ({ handle, label: handle.name }))
+  init.roots = () => [...new Set([...destinations.values(),self?.downloadFolder].filter(Boolean))].map(handle => ({handle,label:handle.name}))
   return init
 }

@@ -2,6 +2,9 @@ package io.github.shifancp.relay;
 
 import android.content.*;
 import android.net.Uri;
+import android.provider.DocumentsContract;
+import android.provider.DocumentsContract.Document;
+import android.database.Cursor;
 import android.security.keystore.*;
 import android.util.Base64;
 import java.io.*;
@@ -127,6 +130,28 @@ final class Relay {
         return post("android-token",new JSONObject().put("session",session)).getString("token");
     }
     String inbox="";
+    final List<JSONObject> history=new ArrayList<>();
+    final List<JSONObject> incoming=new ArrayList<>();
+    String registerPhone() throws Exception {
+        String id=get("sender");
+        if(id.isEmpty()){
+            id=UUID.randomUUID().toString();
+            prefs.edit().putString("sender",id).commit();
+        }
+        String label="Android "+id.substring(0,6);
+        if(!id.equals(get("registered"))){
+            JSONObject props=new JSONObject().put("protocol",PROTOCOL).put("kind","inbox")
+                .put("device",id).put("seen",Long.toString(System.currentTimeMillis()));
+            notice(grant(session("primary")),label,"",props);
+            prefs.edit().putString("registered",id).commit();
+        }
+        return label;
+    }
+    private static String notice(String token,String name,String description,JSONObject props) throws Exception {
+        return json(API+"files?fields=id",token,new JSONObject().put("name",name).put("description",description)
+            .put("parents",new JSONArray().put("appDataFolder")).put("appProperties",props)).getString("id");
+    }
+
     boolean temporaryAvailable;
     Map<String,String> devices() throws Exception {
         String token=grant(session("primary"));
@@ -149,6 +174,14 @@ final class Relay {
             }
             next=page.optString("nextPageToken");
         } while(!next.isEmpty());
+        history.clear(); history.addAll(files.values());
+        incoming.clear();
+        for(Map.Entry<String,JSONObject> entry:files.entrySet()){
+            JSONObject p=entry.getValue().getJSONObject("appProperties");
+            if(!delivered.contains(entry.getKey()) && !get("sender").isEmpty() && get("sender").equals(p.optString("target")))
+                incoming.add(entry.getValue());
+        }
+        found.remove(get("sender"));
         Map<String,String> entries=new LinkedHashMap<>();
         Map<String,Integer> remaining=new HashMap<>();
         for (Map.Entry<String,JSONObject> entry:files.entrySet()) {
@@ -175,32 +208,216 @@ final class Relay {
         return found;
     }
 
+
+    private static Uri doc(Uri tree,String id){
+        return DocumentsContract.buildDocumentUriUsingTree(tree,id);
+    }
+    private static final String[] COLUMNS={Document.COLUMN_DOCUMENT_ID,Document.COLUMN_DISPLAY_NAME,
+        Document.COLUMN_MIME_TYPE,Document.COLUMN_SIZE};
+    private static final class Entry {
+        final Uri uri;
+        final String name;
+        final long size;
+        final boolean directory;
+        Entry(Uri tree,Cursor cursor){
+            uri=doc(tree,cursor.getString(0));
+            name=cursor.getString(1);
+            directory=Document.MIME_TYPE_DIR.equals(cursor.getString(2));
+            size=cursor.isNull(3)?-1:cursor.getLong(3);
+        }
+    }
+    private static List<Entry> children(ContentResolver cr,Uri parent) throws Exception {
+        Uri list=DocumentsContract.buildChildDocumentsUriUsingTree(parent,DocumentsContract.getDocumentId(parent));
+        List<Entry> result=new ArrayList<>();
+        try(Cursor c=cr.query(list,COLUMNS,null,null,null)){
+            if(c==null || c.getExtras().getBoolean(DocumentsContract.EXTRA_LOADING))
+                throw new Problem("Folder is unavailable. Wait for it to load and retry.");
+            while(c.moveToNext())result.add(new Entry(parent,c));
+        }
+        return result;
+    }
+    private static void scan(ContentResolver cr,Uri parent,String prefix,Map<String,Entry> files,
+                             Set<Uri> visited,BooleanSupplier stop) throws Exception {
+        if(!visited.add(parent)||prefix.length()>3000)throw new Problem("Repeated folder or path too long.");
+        for(Entry e:children(cr,parent)){
+            check(stop);
+            if(!Transfer.validName(e.name))throw new Problem("Rename incompatible file or folder: "+e.name);
+            String path=prefix+e.name;
+            if(e.directory)scan(cr,e.uri,path+"/",files,visited,stop);
+            else {
+                if(e.size<=0 || e.size>MAX)throw new Problem("Empty, unknown size or over 15 GiB: "+path);
+                if(files.put(path,e)!=null)throw new Problem("Duplicate path: "+path);
+            }
+        }
+    }
+    private String sendTree(Context ctx,Intent job,BooleanSupplier stop,LongConsumer progress) throws Exception {
+        ContentResolver cr=ctx.getContentResolver();
+        Uri tree=job.getData();
+        Map<String,Entry> files=new LinkedHashMap<>();
+        scan(cr,doc(tree,DocumentsContract.getTreeDocumentId(tree)),job.getStringExtra("filename")+"/",files,new HashSet<>(),stop);
+        if(files.isEmpty())throw new Problem("No files in this folder.");
+        if(job.getBooleanExtra("sync",false)){
+            devices();
+            String me=get("sender"),peer=job.getStringExtra("targetDevice");
+            Map<String,Set<String>> known=new HashMap<>();
+            for(JSONObject row:history){
+                JSONObject props=row.getJSONObject("appProperties");
+                String from=props.optString("sender"),to=props.optString("target");
+                if("yes".equals(props.optString("sync")) &&
+                   ((me.equals(from)&&peer.equals(to))||(peer.equals(from)&&me.equals(to))))
+                    known.computeIfAbsent(row.getString("name"),k->new HashSet<>()).add(props.optString("digest"));
+            }
+            Iterator<Map.Entry<String,Entry>> it=files.entrySet().iterator();
+            while(it.hasNext()){
+                Map.Entry<String,Entry> item=it.next();
+                Set<String> prior=known.get(item.getKey());
+                if(prior!=null && prior.contains(digest(cr,item.getValue().uri,stop)))it.remove();
+            }
+            if(files.isEmpty())return "No new file versions to send.";
+        }
+        long total=0,done=0;
+        for(Entry e:files.values())total+=e.size;
+        final long bytes=total;
+        for(Map.Entry<String,Entry> item:files.entrySet()){
+            check(stop);
+            Entry e=item.getValue();
+            final long offset=done;
+            Intent one=new Intent(job).setData(e.uri).putExtra("filename",item.getKey()).putExtra("size",e.size)
+                .putExtra("part",UUID.randomUUID().toString()).putExtra("total",files.size());
+            sendOne(ctx,one,stop,n->progress.accept((long)(100.0*(offset+n)/bytes)));
+            done+=e.size;
+        }
+        return files.size()+" files sent. ID "+job.getStringExtra("batch");
+    }
+    private static String digest(ContentResolver cr,Uri file,BooleanSupplier stop) throws Exception {
+        MessageDigest md=MessageDigest.getInstance("SHA-256");
+        try(InputStream in=cr.openInputStream(file)){
+            byte[] buf=new byte[131072];
+            for(int n;(n=in.read(buf))!=-1;){ check(stop);md.update(buf,0,n); }
+        }
+        return hex(md.digest());
+    }
+    private JSONObject storage(String session,JSONObject data) throws Exception {
+        HttpURLConnection c=connect(HOST+"/auth/storage-open",null);
+        try{
+            c.setRequestMethod("POST");
+            c.setRequestProperty("X-Relay-Session",session);
+            c.setRequestProperty("Content-Type","application/json");
+            byte[] body=data.toString().getBytes(UTF_8);
+            write(c,body,0,body.length);
+            return read(c);
+        }finally{c.disconnect();}
+    }
+    void fetchFile(String session,String id,boolean temp,long size,OutputStream out,
+                           BooleanSupplier stop,LongConsumer progress) throws Exception {
+        String ticket=temp?storage(session,new JSONObject().put("operation","read").put("id",id)).getString("ticket"):null;
+        String token=temp?null:grant(session);
+        for(long start=0;start<size;start+=CHUNK){
+            check(stop);
+            long end=Math.min(size,start+CHUNK);
+            HttpURLConnection c=connect(temp?HOST+"/auth/storage-chunk":API+"files/"+id+"?alt=media",token);
+            try{
+                c.setRequestProperty(temp?"X-Relay-Range":"Range","bytes="+start+"-"+(end-1));
+                c.setRequestProperty("Accept-Encoding","identity");
+                if(temp){
+                    c.setRequestMethod("POST");
+                    c.setRequestProperty("X-Relay-Session",session);
+                    c.setRequestProperty("X-Relay-Ticket",ticket);
+                    write(c,new byte[0],0,0);
+                }
+                if(c.getResponseCode()!=206)throw new Problem("Download unavailable ("+c.getResponseCode()+"). Refresh and retry.");
+                final long offset=start;
+                try(InputStream in=c.getInputStream()){
+                    Transfer.copy(in,out,end-start,stop,n->progress.accept((offset+n)*100/size));
+                }
+            }finally{c.disconnect();}
+        }
+    }
+    String receive(Context ctx,Intent job,BooleanSupplier stop,LongConsumer progress) throws Exception {
+        if(!get("primaryId").equals(job.getStringExtra("owner")))throw new Problem("Account changed. Refresh and retry.");
+        devices();
+        String session=session("primary");
+        ContentResolver cr=ctx.getContentResolver();
+        Uri tree=job.getData(), root=doc(tree,DocumentsContract.getTreeDocumentId(tree));
+        int saved=0,unclean=0;
+        for(JSONObject row:incoming){
+            check(stop);
+            JSONObject p=row.getJSONObject("appProperties");
+            String id=p.getString("fileId"),sha=p.getString("digest");
+            long size=p.getLong("bytes");
+            if(!id.matches("[a-zA-Z0-9_-]+")||!sha.matches("[a-f0-9]{64}")||size<0||size>MAX)
+                throw new Problem("Invalid transfer information.");
+            String[] parts=row.getString("name").split("/",-1);
+            Uri parent=root;
+            boolean verified=false,temp="yes".equals(p.optString("temporary"));
+            for(int i=0;i<parts.length;i++){
+                String name=parts[i];
+                if(!Transfer.validName(name))throw new Problem("Invalid filename in transfer.");
+                Entry existing=null;
+                for(Entry e:children(cr,parent))if(name.equals(e.name)){existing=e;break;}
+                if(i<parts.length-1){
+                    if(existing!=null&&!existing.directory)throw new Problem("Folder conflicts with a file: "+name);
+                    parent=existing==null?DocumentsContract.createDocument(cr,parent,Document.MIME_TYPE_DIR,name):existing.uri;
+                    if(parent==null)throw new Problem("Could not create folder.");
+                    continue;
+                }
+                if(existing!=null && !existing.directory && sha.equals(digest(cr,existing.uri,stop))){verified=true;break;}
+                if(existing!=null){
+                    int dot=name.lastIndexOf('.');
+                    if(dot<1)dot=name.length();
+                    name=name.substring(0,dot)+" (Relay "+sha.substring(0,10)+")"+name.substring(dot);
+                }
+                Uri output=DocumentsContract.createDocument(cr,parent,"application/octet-stream",name);
+                if(output==null)throw new Problem("Cannot create file in selected folder.");
+                try(OutputStream out=cr.openOutputStream(output,"w")){
+                    if(out==null)throw new IOException();
+                    fetchFile(session,id,temp,size,out,stop,progress);
+                }
+                verified=sha.equals(digest(cr,output,stop));
+            }
+            if(!verified)throw new Problem("Download did not verify. The source is still available.");
+            check(stop);
+            JSONObject receipt=new JSONObject().put("protocol",PROTOCOL).put("kind","receipt").put("parcel",id);
+            for(String key:new String[]{"sender","target","digest","part","batch","total","stage"})
+                if(p.has(key))receipt.put(key,p.getString(key));
+            String proof=notice(grant(session),row.getString("name"),row.optString("description"),receipt);
+            saved++;
+            if(temp)try{storage(session,new JSONObject().put("operation","cleanup").put("id",id).put("receipt",proof));}
+            catch(Exception failure){unclean++;}
+        }
+        return saved+" files verified and saved."+(unclean>0?" Temporary cleanup pending for "+unclean+".":"");
+    }
+
     private static final int CHUNK=4*1024*1024;
     private static void check(BooleanSupplier stop) throws InterruptedIOException {
         if (stop.getAsBoolean()) throw new InterruptedIOException();
     }
     private static final class Upload {
         final String session;
-        String temporaryBatch;
+        String temporaryBatch, temporaryPart;
         String token;
         long renewed;
-        Upload(String session) throws Exception { this.session=session; renew(); }
+        Upload(String session) { this.session=session; }
         void renew() throws Exception {
             token=grant(session);
             renewed=android.os.SystemClock.elapsedRealtime();
         }
         JSONObject send(String name,long size,InputStream in,BooleanSupplier stop,LongConsumer progress) throws Exception {
             boolean temporary=temporaryBatch!=null;
+            String url, ticket=null;
+            for(int attempt=0;;attempt++){
+            check(stop);
+            try{
+            if(!temporary && token==null)renew();
             HttpURLConnection open=temporary ? connect(HOST+"/auth/storage-open",null) :
                 connect("https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id,size,sha256Checksum",token);
-            String url, ticket=null;
             try {
                 open.setRequestMethod("POST");
                 open.setRequestProperty("Content-Type","application/json; charset=UTF-8");
                 JSONObject info=new JSONObject();
                 if (temporary) {
                     open.setRequestProperty("X-Relay-Session",session);
-                    info.put("operation","write").put("batch",temporaryBatch).put("part",temporaryBatch).put("size",size);
+                    info.put("operation","write").put("batch",temporaryBatch).put("part",temporaryPart).put("size",size);
                 } else {
                     open.setRequestProperty("X-Upload-Content-Type","application/octet-stream");
                     open.setRequestProperty("X-Upload-Content-Length",Long.toString(size));
@@ -219,6 +436,16 @@ final class Relay {
                         throw new Problem("Unexpected Drive upload address.");
                 }
             } finally { open.disconnect(); }
+            break;
+            }catch(Problem e){throw e;}
+            catch(IOException interrupted){
+                if(attempt>=10)throw interrupted;
+                for(int tick=0;tick<Math.min(30,1<<attempt);tick++){
+                    check(stop);
+                    Thread.sleep(1000);
+                }
+            }
+            }
             MessageDigest hash=MessageDigest.getInstance("SHA-256");
             byte[] buffer=new byte[CHUNK];
             long start=0;
@@ -265,9 +492,12 @@ final class Relay {
                         return file;
                     } catch (Problem e) { throw e; }
                     catch (IOException e) {
-                        if (++retries>5) throw new Problem("Upload interrupted. Check your connection and send again.");
+                        if (++retries>30) throw new Problem("Upload interrupted. Check your connection and send again.");
                         probe=true;
-                        Thread.sleep(500L << retries);
+                        for(int wait=0;wait<Math.min(60,1<<Math.min(retries,6));wait++){
+                            check(stop);
+                            Thread.sleep(1000);
+                        }
                     } finally { part.disconnect(); }
                 }
                 start=end;
@@ -284,6 +514,10 @@ final class Relay {
         }
     }
     String send(Context context, Intent intent, BooleanSupplier stop, LongConsumer progress) throws Exception {
+        if(intent.getBooleanExtra("tree",false))return sendTree(context,intent,stop,progress);
+        return sendOne(context,intent,stop,progress);
+    }
+    private String sendOne(Context context, Intent intent, BooleanSupplier stop, LongConsumer progress) throws Exception {
         String name=intent.getStringExtra("filename"), target=intent.getStringExtra("targetDevice");
         long size=intent.getLongExtra("size",-1);
         boolean temporary=intent.getBooleanExtra("temporary",false);
@@ -301,7 +535,9 @@ final class Relay {
             prefs.edit().putString("sender",sender).apply();
         }
         Upload upload=new Upload(secondary?session(role):primary);
-        if (temporary) upload.temporaryBatch=batch;
+        String part=intent.getStringExtra("part");
+        if(part==null)part=batch;
+        if (temporary) { upload.temporaryBatch=batch; upload.temporaryPart=part; }
         JSONObject file=uploadFile(context,intent,upload,stop,progress);
         String id=file.getString("id");
         check(stop);
@@ -341,9 +577,10 @@ final class Relay {
         JSONObject props=new JSONObject().put("protocol",PROTOCOL).put("kind","mobile")
             .put("fileId",id)
             .put("sender",sender).put("phone","Android").put("target",target)
-            .put("batch",batch).put("part",batch).put("total","1").put("bytes",Long.toString(size))
+            .put("batch",batch).put("part",part).put("total",String.valueOf(intent.getIntExtra("total",1))).put("bytes",Long.toString(size))
             .put("digest",file.getString("sha256Checksum"));
         if(temporary) props.put("temporary","yes");
+        if(intent.getBooleanExtra("sync",false))props.put("sync","yes");
         check(stop);
         try {
             json(API+"files?fields=id",primaryToken,new JSONObject().put("name",name).put("description",description)

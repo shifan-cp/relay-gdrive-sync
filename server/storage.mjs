@@ -81,6 +81,25 @@ async function startStorage(env, grant, params, seal) {
   const owner=(await about.json()).user?.permissionId
   if(!owner||!safeId.test(owner))return fail(403)
   const token=await storageToken(env)
+  if(params.operation==='cleanup') {
+    const {id,receipt}=params
+    if(!id||!receipt||!safeId.test(id)||!safeId.test(receipt))return fail(400)
+    const proof=await drive(files+'/'+receipt+'?fields=spaces,trashed,appProperties',grant)
+    if(!proof.ok)return fail(403)
+    const row=await proof.json(), p=row.appProperties
+    if(!row.spaces?.includes('appDataFolder')||row.trashed||p?.kind!=='receipt'||
+       p.protocol!=='relay-transfer-1'||p.confirmation==='manual'||p.parcel!==id)return fail(403)
+    const meta=await drive(files+'/'+id+'?fields=trashed,ownedByMe,sha256Checksum,appProperties',token)
+    if(!meta.ok)return fail(404)
+    const file=await meta.json(), props=file.appProperties
+    if(!file.ownedByMe||props?.kind!==storeKind||props.owner!==owner||
+       !p.digest||file.sha256Checksum!==p.digest||p.batch!==props.batch||p.part!==props.part)return fail(403)
+    if(file.trashed)return ok({cleaned:true})
+    const removed=await drive(files+'/'+id+'?fields=trashed',token,{
+      method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({trashed:true})
+    })
+    return removed.ok&&(await removed.json()).trashed?ok({cleaned:true}):fail(503)
+  }
   if(params.operation==='read') {
     if(!params.id||!safeId.test(params.id))return fail(400)
     const meta=await drive(files+'/'+params.id+'?fields=trashed,ownedByMe,size,appProperties',token)

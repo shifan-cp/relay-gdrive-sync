@@ -4,6 +4,11 @@ import java.io.*;
 import java.util.function.*;
 
 final class Transfer {
+    static boolean validName(String s) {
+        return s!=null && !s.isEmpty() && s.length()<=255 && !s.endsWith(".") && !s.endsWith(" ") &&
+            !s.matches("(?s).*[<>:\"/\\\\|?*\\x00-\\x1f].*") &&
+            !s.matches("(?i)^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\\..*)?$");
+    }
     static String openError(boolean temporary,int status,String stage) {
         String prefix=(temporary?"Relay storage":"Google Drive")+" ("+status+"). ";
         if (temporary) {

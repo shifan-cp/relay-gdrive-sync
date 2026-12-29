@@ -24,6 +24,10 @@ globalThis.fetch=async (url,options={})=>{
     return Response.json({refresh_token:account,access_token:account,scope:scope+' '+scope+'.appdata'})
   }
   if(u.pathname.endsWith('/about'))return Response.json({user:{permissionId:auth.slice(7)}})
+  if(u.pathname.endsWith('/proof')){
+    assert.equal(auth,'Bearer ownerA')
+    return Response.json({spaces:['appDataFolder'],appProperties:proof})
+  }
   assert.equal(auth,'Bearer server')
   if(url===sessionUrl) {
     if(options.headers['Content-Range']==='bytes */4')return new Response(null,{status:308,headers:{Range:'bytes=0-1'}})
@@ -37,7 +41,12 @@ globalThis.fetch=async (url,options={})=>{
   }
   if(u.pathname.endsWith('/item')){
     if(u.searchParams.get('alt')==='media')return new Response('file',{status:206,headers:{'X-Private':'hidden'}})
-    return Response.json({...stored,ownedByMe:true,size:'4'})
+    if(options.method==='PATCH'){
+      assert.deepEqual(JSON.parse(options.body),{trashed:true})
+      cleanups++
+      return Response.json({trashed:true})
+    }
+    return Response.json({...stored,ownedByMe:true,size:'4',sha256Checksum:'abc'})
   }
   if(u.searchParams.get('q').includes('relay-temp-folder'))return Response.json({files:[{id:'rootFolder',shared:false,ownedByMe:true}]})
   return Response.json({files:[]})
@@ -96,6 +105,21 @@ assert(phone.ticket)
 assert.equal((await call('storage-chunk','','file',{...upload,...mobile,'X-Relay-Ticket':phone.ticket})).status,200)
 const pc=await (await call('storage-open',a,query)).json()
 assert.equal(await (await call('storage-chunk',a,null,{...read,'X-Relay-Ticket':pc.ticket})).text(),'file')
+let cleanups=0
+const proof={protocol:'relay-transfer-1',kind:'receipt',parcel:'item',digest:'abc',batch,part:batch}
+const cleanup=JSON.stringify({operation:'cleanup',id:'item',receipt:'proof'})
+proof.confirmation='manual'
+assert.equal((await call('storage-open',a,cleanup)).status,403)
+delete proof.confirmation
+proof.digest='wrong'
+assert.equal((await call('storage-open',a,cleanup)).status,403)
+proof.digest='abc'
+stored.appProperties.owner='another'
+assert.equal((await call('storage-open',a,cleanup)).status,403)
+stored.appProperties.owner='ownerA'
+assert.equal(cleanups,0)
+assert.equal((await call('storage-open','',cleanup,mobile)).status,200)
+assert.equal(cleanups,1)
 env.STORAGE_ENABLED='false'
 assert.equal((await call('storage-open',a,payload)).status,403)
 console.log('Temporary upload, status probe, protected download, isolation and disabled state passed')

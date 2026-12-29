@@ -75,7 +75,16 @@ public final class CopyService extends Service {
         String result;
         try {
             lock.acquire(6L * 60 * 60 * 1000);
-            if (sending) {
+            if(intent.getBooleanExtra("receive",false)){
+                result=new Relay(this).receive(this,intent,()->cancelled,n->{
+                    percent=(int)n;
+                    message="Receiving from PC · "+n+"%";
+                    if(SystemClock.elapsedRealtime()-lastReport>1000){
+                        lastReport=SystemClock.elapsedRealtime();
+                        notifications.notify(1,notice(message,true));
+                    }
+                });
+            } else if (sending) {
                 result = new Relay(this).send(this,intent,() -> cancelled,bytes -> {
                     percent = (int)Math.min(99,100.0 * bytes / size);
                     message = "Uploading to Drive · " + percent + "%";
