@@ -17,7 +17,7 @@ Push-Location $PSScriptRoot
 try {
     Invoke-CheckedTool "$jdk/javac" -encoding UTF-8 -d "$out/test" Transfer.java TransferTest.java
     Invoke-CheckedTool "$jdk/java" -cp "$out/test" io.github.shifancp.relay.TransferTest
-    Invoke-CheckedTool "$jdk/javac" -encoding UTF-8 --release 8 -classpath $jar -d "$out/classes" MainActivity.java CopyService.java Transfer.java
+    Invoke-CheckedTool "$jdk/javac" -encoding UTF-8 --release 8 -classpath $jar -d "$out/classes" MainActivity.java CopyService.java Transfer.java Relay.java
     Invoke-CheckedTool "$jdk/jar" cf "$out/classes.jar" -C "$out/classes" .
     Invoke-CheckedTool "$jdk/java" -cp "$Tools/lib/d8.jar" com.android.tools.r8.D8 --min-api 26 --lib $jar --output $out "$out/classes.jar"
     Invoke-CheckedTool "$Tools/aapt2" compile --dir "$out/res" -o "$out/res.zip"

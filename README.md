@@ -21,10 +21,12 @@ Relay uses your Google Drive to carry files between devices. Once the upload fin
 | Platform | Availability | How to get it |
 | --- | --- | --- |
 | Web | Available for invited accounts | [Open Relay](https://relay-gdrive-sync.olog2n.workers.dev/) or [host your own copy](#set-up-your-own-relay) |
-| Android 8.0+ | Early access | [Download Relay 0.1.0 APK](https://github.com/shifan-cp/relay-gdrive-sync/releases/download/android-v0.1.0/Relay-0.1.0.apk) |
+| Android 8.0+ | Early access | [Download Relay 0.2.0 APK](https://github.com/shifan-cp/relay-gdrive-sync/releases/download/android-v0.2.0/Relay-0.2.0.apk) |
 | Windows | Proposed | No installer available yet |
 
-**Android** · Tap **Choose file**, select a file, then **Choose destination & copy**. Pick Google Drive in the system file picker to upload, or choose Drive as the source to download. Allow notifications to track or cancel a background copy. Check Drive for final sync status. [Android installation and limitations](./android/README.md)
+**Android → PC** · In Chrome or Edge on PC, sign in and save a device name in **Profile**. In the [Android app](./android/README.md), sign in with the same primary account, select that PC, choose a file and tap **Send to device**. After the upload finishes, open Relay in the same PC browser profile and choose a download folder. The PC can be offline while the phone sends.
+
+**Using another email for storage?** On Android, add the storage Drive and tick **Store in**. Confirming the send grants the primary account read access to that file. If sharing is blocked, use **Home → Missing a file from another Drive? → Connect storage Drive** on PC. For ordinary copies from version 0.1.0, connect the account that holds the file and choose **Browse Drive**.
 
 **Web** · Device-to-device transfers and folder pairs open in the browser. Keep the sending device awake and the tab open until **Activity** shows **Uploaded**.
 
@@ -102,7 +104,7 @@ Previews can run manually, every 15 minutes, hourly, every 12 hours or daily. Sc
 
 ### Accounts and large files
 
-- **Another Drive account.** In Send, use **Sign in to another Drive**. Return and select **Check sign-in** if needed. For device transfers, connect the same extra account on both devices. Registrations, receipts and saved pairs use the primary account.
+- **Another Drive account in the web app.** In Send, use **Sign in to another Drive**. Return and select **Check sign-in** if needed. For browser sends, connect the same extra account on both devices. Registrations, receipts and saved pairs use the primary account.
 - **Shared folders.** The picker supports **My Drive**, **Shared with me** and **Starred**. Open a folder with write access for uploads. Creating a folder takes effect immediately.
 - **Large files.** Relay streams in 8 MiB chunks and checks SHA-256 incrementally. Allow enough Drive quota and disk space for a replacement copy. Simulated transfers cover the 15 GiB range boundary. A live 15 GiB Drive transfer has not been verified.
 - **Interruptions.** Transient failures retry up to five times. Uploads can resume from the last byte Drive acknowledged while the tab retains the session. Paused downloads restart from the beginning. Reloading loses unfinished upload selections.

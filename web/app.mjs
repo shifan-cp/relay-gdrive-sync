@@ -1198,6 +1198,24 @@ const initDelivery = transfers({
   active: () => !!token && !busy && !$('workspace').hidden
 })
 const driveEvents = window.BroadcastChannel ? new window.BroadcastChannel('relay-drive-login') : null
+$('checkIncoming').onclick = () => {
+  page('activity')
+  $('refreshActivity').click()
+}
+$('receiveConnect').onclick = () => $('connectDrive').requestSubmit()
+$('receiveCheck').onclick = () => $('checkDrive').click()
+$('receiveBrowse').onclick = () => {
+  page('send')
+  $('source').value = 'drive'
+  $('source').onchange()
+  $('downloadTarget').value = 'local'
+  $('downloadTarget').onchange()
+  if (attached) $('driveAccount').value = attached.id
+  $('selectDriveFiles').click()
+}
+new window.MutationObserver(() => {
+  $('receiveAccount').textContent = $('driveMessage').textContent
+}).observe($('driveMessage'), { childList: true })
 let attached = null
 $('checkAccess').onclick = () =>
   run(async () => {

@@ -35,19 +35,30 @@ jobs:
           export RELAY_SIGN_PASSWORD="$(openssl rand -hex 24)"
           keytool -genkeypair -keystore "$RELAY_KEYSTORE" -storepass:env RELAY_SIGN_PASSWORD -alias ci -keyalg RSA -dname CN=Test -validity 1
           pwsh -File android/build.ps1
+          cp android/out/Relay.apk "$RUNNER_TEMP/app.apk"
+          # Inject simulated HTTP responses only into the second, disposable APK.
+          sed -i 's/(HttpURLConnection)new URL(url).openConnection()/new DeviceTest.Mock(new URL(url))/' android/Relay.java
+          sed -i 's/Transfer.java Relay.java/Transfer.java Relay.java DeviceTest.java/' android/build.ps1
+          sed -i '/<\/manifest>/i\    <instrumentation android:name=".DeviceTest" android:targetPackage="io.github.shifancp.relay"/>' android/AndroidManifest.xml
+          pwsh -File android/build.ps1
       - name: Install and open the app
         run: |
           kill -0 "$EMU_PID"
           timeout 100 adb wait-for-device
           timeout 240 bash -c 'until adb shell getprop sys.boot_completed | grep -q 1; do sleep 3; done'
-          adb install android/out/Relay.apk
+          adb install "$RUNNER_TEMP/app.apk"
           adb shell input keyevent 82
           adb shell am start -W -n io.github.shifancp.relay/.MainActivity
           sleep 3
           adb shell uiautomator dump /sdcard/relay.xml
           adb shell cat /sdcard/relay.xml | grep -q 'Choose file'
           adb shell pidof io.github.shifancp.relay
+      - name: Exercise native account selection and interrupted Drive upload
+        run: |
+          adb install -r android/out/Relay.apk
+          adb shell am instrument -w io.github.shifancp.relay/.DeviceTest | tee "$RUNNER_TEMP/result"
+          grep -q RELAY_TRANSFER_PASSED "$RUNNER_TEMP/result"
       - if: failure()
         run: |
           tail -30 "$RUNNER_TEMP/emulator.log" || true
-          timeout 10 adb logcat -d -s AndroidRuntime:E || true
+          timeout 10 adb logcat -d -s AndroidRuntime:E RelayTest:E || true

@@ -16,7 +16,7 @@ async function session(request,env,url){
  const configured=!!(env.GOOGLE_CLIENT_ID?.trim()&&env.GOOGLE_CLIENT_SECRET?.trim()&&keyBytes?.length===32)
  const action=url.pathname.slice(6)
  if(action==='config'&&request.method==='GET')return reply({configured})
- if(request.method!==(action==='callback'?'GET':'POST'))return reply({},405)
+ if(request.method!==(['callback','android-start'].includes(action)?'GET':'POST'))return reply({},405)
  if(request.method==='POST'&&request.headers.get('Origin')!==url.origin)return reply({},403)
  const clearDrive=[cookie('',0,'-drive'),cookie('',0,'-pending')]
  if(action==='logout')return reply({},200,[cookie(),...clearDrive])
@@ -47,6 +47,39 @@ async function session(request,env,url){
   return cookie(encode(iv)+'.'+encode(await crypto.subtle.encrypt(options(iv,suffix),key,bytes)),seconds,suffix)
  }
  const redirect_uri=url.origin+'/auth/callback',client_id=env.GOOGLE_CLIENT_ID
+ // Native sessions are independent of both browser cookies. The app keeps the
+ // verifier locally. The browser only sees a short-lived encrypted ticket.
+ const android=action==='android-start'||(callback&&url.searchParams.get('state')?.startsWith('android.'))
+ async function pack(data,purpose,seconds){
+  const iv=crypto.getRandomValues(new Uint8Array(12))
+  const bytes=enc.encode(JSON.stringify({...data,until:Date.now()+seconds*1000}))
+  const cipher=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:enc.encode(url.origin+'|android|'+purpose)},key,bytes)
+  return encode(iv)+'.'+encode(cipher)
+ }
+ async function unpack(raw,purpose){
+  const [iv,cipher]=raw.split('.').map(decode)
+  const plain=await crypto.subtle.decrypt({name:'AES-GCM',iv,additionalData:enc.encode(url.origin+'|android|'+purpose)},key,cipher)
+  const value=JSON.parse(new TextDecoder().decode(plain))
+  if(!(value.until>Date.now()))throw Error()
+  return value
+ }
+ if(action==='android-start'){
+  const challenge=url.searchParams.get('challenge'),role=url.searchParams.get('role')
+  if(!/^[a-f0-9]{64}$/.test(challenge)||!['primary','storage'].includes(role))return reply({},400)
+  const state='android.'+crypto.randomUUID()
+  const params=new URLSearchParams({state,scope:role==='primary'?scopes.join(' '):scope,client_id,redirect_uri,response_type:'code',access_type:'offline',prompt:'consent select_account'})
+  return reply('https://accounts.google.com/o/oauth2/v2/auth?'+params,303,
+   cookie(await pack({state,challenge,role},'login',600),600,'-android'))
+ }
+ if(action==='android-exchange'){
+  try{
+   const {ticket,verifier}=await request.json()
+   if(!/^[a-f0-9]{64}$/.test(verifier))return reply({},400)
+   const challenge=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',enc.encode(verifier))),b=>b.toString(16).padStart(2,'0')).join('')
+   const {refresh,role}=await unpack(ticket,'ticket:'+challenge)
+   return reply({session:await pack({refresh,role},'session',30*86400),role})
+  }catch{return reply({},401)}
+ }
  const required=extra?[scope]:scopes
  if(action==='login'||action==='drive-login'){
   const state=(extra?'drive.':'')+crypto.randomUUID()
@@ -55,20 +88,30 @@ async function session(request,env,url){
  }
  let saved
  try{
-  saved=await open(extra?(callback?'-pending':'-drive'):'')
+  if(android)saved=await unpack(cookies.find(c=>c.startsWith('__Host-relay-android='))?.split('=').slice(1).join('='),'login')
+  else if(action==='android-token')saved=await unpack((await request.json()).session,'session')
+  else saved=await open(extra?(callback?'-pending':'-drive'):'')
  }catch{return callback?reply(failure,303):reply({},401)}
  const code=url.searchParams.get('code')
  if(callback){
   if(!saved.state||saved.state!==url.searchParams.get('state')||!code)return reply(failure,303)
- }else if(!['token','drive-token'].includes(action)||!saved.refresh)return reply({},401)
+ }else if(!['token','drive-token','android-token'].includes(action)||!saved.refresh)return reply({},401)
  const grant=callback?{grant_type:'authorization_code',code,redirect_uri}:{grant_type:'refresh_token',refresh_token:saved.refresh}
  const response=await fetch('https://oauth2.googleapis.com/token',{method:'POST',body:new URLSearchParams({...grant,client_id,client_secret:env.GOOGLE_CLIENT_SECRET})})
  const result=await response.json()
  if(!response.ok||!result.access_token){
+  if(android||action==='android-token')return reply({},result.error==='invalid_grant'?401:503)
   if(callback)return reply(failure,303,cookie('',0,extra?'-pending':''))
   return result.error==='invalid_grant'?reply({},401,cookie('',0,extra?'-drive':'')):reply({},503)
  }
  if(callback){
+  if(android){
+   if(!result.refresh_token||!(saved.role==='primary'?scopes:[scope]).every(s=>result.scope?.split(' ').includes(s)))return reply({},403)
+   const ticket=await pack({refresh:result.refresh_token,role:saved.role},'ticket:'+saved.challenge,180)
+   const link='intent://login/complete?ticket='+encodeURIComponent(ticket)+'#Intent;scheme=relaytransfer;package=io.github.shifancp.relay;end'
+   return new Response('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><title>Relay</title><main style="font:18px system-ui;padding:2rem"><h1>Relay</h1><p>Google sign-in complete. Return to Relay within three minutes.</p><a style="display:inline-block;padding:1rem;background:#104f50;color:white;border-radius:1rem" href="'+link+'">Continue in Relay</a></main>',
+    {headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'",'Set-Cookie':cookie('',0,'-android')}})
+  }
   if(!result.refresh_token||!required.every(s=>result.scope?.split(' ').includes(s)))return reply(failure,303,cookie('',0,extra?'-pending':''))
   if(extra)return reply('/?drive=connected',303,[await seal({refresh:result.refresh_token},30*86400,'-drive'),cookie('',0,'-pending')])
   return reply('/',303,await seal({refresh:result.refresh_token},30*86400))

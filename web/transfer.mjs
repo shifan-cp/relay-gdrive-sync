@@ -87,7 +87,7 @@ export function deliveryHistory(rows, self) {
   }
   function entry(row, state) {
     const p = row.appProperties
-    const route = p.sender === self.id ? 'To ' + device(p.target) : 'From ' + device(p.sender)
+    const route = p.sender === self.id ? 'To ' + device(p.target) : 'From ' + (p.phone || device(p.sender))
     return { state, route, name: row.name, time: row.createdTime }
   }
   const active = [],
@@ -354,7 +354,17 @@ export function transfers({
           })
         : []
     ])
-    return pendingRecords([...privateRows, ...main, ...other])
+    // Mobile uploads store a private pointer in the primary account. Only a
+    // Drive file ID is accepted here, never a URL or access token.
+    const pointers = privateRows.filter(r => r.appProperties.kind === 'mobile')
+    const mobile = pointers.flatMap(row => {
+      const p = row.appProperties
+      if (!/^[a-zA-Z0-9_-]+$/.test(p.fileId || '') || !/^[a-f0-9]{64}$/.test(p.digest) ||
+          !/^\d+$/.test(p.bytes) || Number(p.bytes) > limit || !p.sender || !p.target) return []
+      return [{ id: p.fileId, name: row.name, size: p.bytes, createdTime: row.createdTime,
+        appProperties: { ...p, kind: 'parcel' }, client: client && client.id === p.storage ? client : null }]
+    })
+    return pendingRecords([...privateRows, ...main, ...other, ...mobile])
   }
   async function visibleRecords(client) {
     const visible = await listRecords('drive', client?.request || request)
@@ -518,6 +528,8 @@ export function transfers({
     const send = item.client?.request || request
     if (confirmedDelivery(item, rows, self)) return
     const p = item.appProperties
+    if (p.needsDrive === 'yes' && !item.client)
+      throw Error('Connect the storage Drive on Home, then retry.')
     const inbox = destinations.get(p.batch || item.id)
     if (!inbox) throw Error('Choose a download folder first.')
     const state = partials.get(item.id) || {}
@@ -559,6 +571,14 @@ export function transfers({
       warning = ' Could not update last seen.'
     }
     const waiting = rows.filter((r) => isParcel(r.appProperties) && intendedFor(r, rows, self))
+    const blocked = waiting.filter(r => r.appProperties.needsDrive === 'yes' && !r.client)
+    if (blocked.length) {
+      $('receiveExtra').open = true
+      $('receiveHelp').textContent = blocked.length + ' waiting. Connect the storage Drive below to download.'
+    } else if (self.name) {
+      $('receiveHelp').textContent = 'Select ' + self.name + ' (' + self.id.slice(0, 6) +
+        ') on your phone. ' + waiting.length + ' waiting. Choose a download folder when prompted.'
+    }
     $('downloadCount').textContent = waiting.length + ' waiting'
     const ids = new Set(waiting.map((r) => r.id))
     for (const id of partials.keys()) if (!ids.has(id)) partials.delete(id)
@@ -584,7 +604,8 @@ export function transfers({
     let delivered = 0
     for (const [key, items] of groups) {
       if (destinations.has(key) || deferred.has(key) || paused.has(key)) continue
-      const sender =
+      if (items[0].appProperties.needsDrive === 'yes' && !items[0].client) continue
+      const sender = items[0].appProperties.phone ||
         registrations.find((r) => r.appProperties.device === items[0].appProperties.sender)?.name ||
         'another device'
       deferred.add(key)
@@ -612,7 +633,10 @@ export function transfers({
       view.detail.textContent = 'Waiting · ' + fileCount(items.length)
       function controls() {
         view.actions.replaceChildren()
-        if (!destinations.has(key)) {
+        if (items[0].appProperties.needsDrive === 'yes' && !items[0].client) {
+          view.detail.textContent = 'On Home, connect the storage Drive to download this file.'
+          button(view, 'Connect storage Drive', () => $('connectDrive').requestSubmit())
+        } else if (!destinations.has(key)) {
           view.detail.textContent = fileCount(items.length) + ' waiting'
           button(view, 'Download files', () => {
             deferred.delete(key)
@@ -972,7 +996,15 @@ export function transfers({
       resetDriveFiles()
     }
     showTarget()
-    if (client) poll()
+    if (client) {
+      // Sign-in can finish inside run() or during the first primary scan.
+      const refresh = () => {
+        if (extra !== client || !self || document.visibilityState !== 'visible') return
+        if (active()) poll()
+        else setTimeout(refresh, 500)
+      }
+      refresh()
+    }
   }
   init.refresh = async () => render(await records())
   init.roots = () => Array.from(destinations.values(), (handle) => ({ handle, label: handle.name }))

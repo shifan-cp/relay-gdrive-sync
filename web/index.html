@@ -81,6 +81,19 @@
       </div>
       <section id="home" hidden>
         <h1>Sync overview</h1>
+        <article class="panel">
+          <h2>Receive from your phone</h2>
+          <p id="receiveHelp">Save a device name in Profile, then select it on your phone.</p>
+          <button class="primary" id="checkIncoming">Check incoming files</button>
+          <details id="receiveExtra">
+            <summary>Missing a file from another Drive?</summary>
+            <p>Keep your main account signed in. Connect the storage account here for older transfers or files that could not be shared. Ordinary Drive copies have no receiver. Use Browse Drive to download those.</p>
+            <button id="receiveConnect">Connect storage Drive</button>
+            <button id="receiveCheck">Check sign-in</button>
+            <button id="receiveBrowse">Browse Drive</button>
+            <small id="receiveAccount" role="status"></small>
+          </details>
+        </article>
         <article class="overview">
           <small id="weekTotal"></small>
           <div id="chart"></div>

@@ -338,3 +338,49 @@ await wait()
 assert.equal($('downloadCount').textContent,'0 waiting')
 assert.deepEqual(order,['extra download','main receipt'])
 console.log('Receiver deferred, chose a folder and saved once with Drive copies retained')
+// Android stores the notification under the primary account even when bytes live elsewhere.
+const pointer={id:'notice',name:'note.txt',createdTime:'2026-12-03',appProperties:{
+ protocol:'relay-transfer-1',kind:'mobile',sender:'phone',phone:'Android',target:'other',
+ fileId:'mobile-file',digest:payload.sha256Checksum,bytes:String(file.size),storage:'secondary',needsDrive:'no'}}
+const mobileRows=[pointer]
+const reads=[]
+let mobileSaved,dialogs=0
+const incoming=transfers({api:'https://www.googleapis.com/drive/v3/files',
+ request:async(url,opts={})=>{
+  if(url.includes('alt=media')){reads.push('primary');return file}
+  if(opts.method==='POST'){
+   const info=JSON.parse((await opts.body.text()).split('\r\n')[3])
+   const receipt={...info,id:'ok-'+reads.length,createdTime:'2026-12-05'}
+   mobileRows.push(receipt)
+   return receipt
+  }
+  return {files:url.includes('spaces=appDataFolder')?mobileRows:[]}
+ },store:async()=>({id:'other',name:'PC'}),active:()=>!running,
+ run:async fn=>{running=true;try{await fn()}finally{running=false}},
+ onDevices:()=>{},resetDriveFiles:()=>{},checkInbox:async()=>{},
+ offerDownload:async(sender,items)=>{
+  assert.equal(sender,'Android')
+  dialogs++
+  return {async getFileHandle(name,opts){
+   if(!opts?.create)throw new DOMException('missing','NotFoundError')
+   return {getFile:async()=>mobileSaved,createWritable:async()=>({write:async b=>{mobileSaved=b},close:async()=>{}})}
+  }}
+ }})
+await incoming('self',{emailAddress:'sample@example.test'})
+await wait()
+assert.deepEqual(reads,['primary'],$ ('deliveryStatus').textContent)
+assert.equal(mobileRows.at(-1).appProperties.parcel,'mobile-file')
+assert.equal(await mobileSaved.text(),'sample')
+mobileRows.push({...pointer,id:'second',appProperties:{...pointer.appProperties,fileId:'blocked',needsDrive:'yes'}})
+$('refreshActivity').click()
+await wait()
+assert.equal(dialogs,1)
+assert.match($('receiveHelp').textContent,/Connect the storage Drive/)
+incoming.attach({...extra,request:async url=>{
+ if(url.includes('alt=media')){reads.push('secondary');return file}
+ return {files:[]}
+}},true)
+await wait()
+assert.deepEqual(reads,['primary','secondary'])
+assert.equal($('downloadCount').textContent,'0 waiting')
+console.log('Android to PC delivery, secondary permissions fallback and receipt deduplication passed')

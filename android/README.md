@@ -1,17 +1,18 @@
 # Relay for Android
 
-Download **Relay-0.1.0.apk** from [GitHub Releases](https://github.com/shifan-cp/relay-gdrive-sync/releases/tag/android-v0.1.0) while signed in to an account with repository access. Compare its SHA-256 with the release checksum. Open the APK on Android 8.0 or newer. If Android requests permission to install from this source, allow it for the installation and turn it off afterward.
+Download **Relay-0.2.0.apk** from [GitHub Releases](https://github.com/shifan-cp/relay-gdrive-sync/releases/tag/android-v0.2.0) while signed in to an account with repository access. Check the SHA-256 and install over 0.1.0 on Android 8.0 or newer.
 
-## Copy a file
+## Send from Android to PC
 
-1. Install and sign in to Google Drive if you want it to appear in Android's file picker.
-2. Tap **Choose file**. Allow notifications for progress and cancellation controls.
-3. Pick a source, then tap **Choose destination & copy**. Choose a different location and tap **Save**.
-4. Leave Relay open or switch apps. When the copy finishes, check the destination. Drive may still be syncing the file.
+1. Open [Relay](https://relay-gdrive-sync.olog2n.workers.dev/) in Chrome or Edge on your PC. Sign in and save a name in **Profile**. Home shows its six-character identifier.
+2. In Android, tap **Sign in with Google**, choose the same account in Chrome and tap **Continue in Relay**. Both accounts must have access to the hosted test app.
+3. Optionally add a second Google account for storage. Tick **Store in** to use it. The confirmation names the account that will get reader access to this file.
+4. Tap **Refresh receivers**, choose the matching PC, then **Choose file → Send to device → Upload & send**. Allow notifications to track the upload. You can switch apps while the foreground service works.
+5. Open the same PC browser profile later. Choose a download folder when prompted. If you deferred it, open **Activity → Downloads**. Drive retains the copy in My Drive.
 
-The Android app streams one file at a time through Android document providers. It has no Google credentials or direct network permission. Providers control cloud sync, quota and offline availability. Cancellation can leave a partial file. An interrupted transfer must be restarted. A force stop or Android's background limits can interrupt a copy.
+If Drive blocks sharing, connect the storage account on PC under **Home → Missing a file from another Drive?** and check incoming files. **Copy only** and 0.1.0 copies have no recipient. Use **Browse Drive** under the same menu to download them manually.
 
-**Open Relay in browser** uses the hosted web app for Google sign-in, device delivery and folder pairs. These transfers still require an open tab. Native copies do not appear in web delivery history.
+Send one nonempty file of known size up to 15 GiB. Relay retries interrupted chunks while the service runs. Force stops, reboot, long outages or Android time limits can require a new send. Check Drive for copies before retrying. The browser dashboard handles folder pairs and PC-to-phone reception.
 
 ## Build
 

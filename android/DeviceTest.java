@@ -1,0 +1,122 @@
+package io.github.shifancp.relay;
+
+import android.app.Instrumentation;
+import android.content.*;
+import android.net.Uri;
+import android.os.Bundle;
+import java.io.*;
+import java.net.*;
+import java.security.MessageDigest;
+import java.util.*;
+import org.json.*;
+import static java.nio.charset.StandardCharsets.UTF_8;
+
+// Compiled only into the temporary CI instrumentation APK.
+public class DeviceTest extends Instrumentation {
+    private static final byte[] data=new byte[4194304+31];
+    private static boolean shared, retried, restricted;
+    private static String receipt;
+    private static int offset;
+    static void require(boolean ok) {
+        if (!ok) throw new AssertionError("Unexpected Drive operation");
+    }
+    @Override public void onCreate(Bundle args) { super.onCreate(args); start(); }
+    @Override public void onStart() {
+        Bundle result=new Bundle();
+        try {
+            Context c=getTargetContext();
+            Relay relay=new Relay(c);
+            relay.logout();
+            for(String role:new String[]{"primary","storage"}) {
+                Uri login=relay.start(role);
+                require(login.getQueryParameter("challenge").length()==64);
+                relay.finish(role);
+                require(relay.get(role+"Id").equals(role));
+            }
+            require(relay.devices().containsKey("desktop"));
+            new Random(872).nextBytes(data);
+            File file=new File(c.getCacheDir(),"report.bin");
+            try(FileOutputStream out=new FileOutputStream(file)) { out.write(data); }
+            Intent job=new Intent(c,CopyService.class).setData(Uri.fromFile(file))
+                .putExtra("size",(long)data.length).putExtra("filename","report.bin")
+                .putExtra("owner","primary").putExtra("targetDevice","desktop")
+                .putExtra("secondary",true).putExtra("storageId","storage");
+            for(boolean deny:new boolean[]{false,true}) {
+                restricted=deny;
+                retried=shared=false;
+                offset=0;
+                receipt=null;
+                relay.send(c,job,()->false,n -> require(n<=data.length));
+                require(shared && retried && offset==data.length);
+                JSONObject info=new JSONObject(receipt);
+                require(info.getJSONArray("parents").getString(0).equals("appDataFolder"));
+                JSONObject p=info.getJSONObject("appProperties");
+                require(p.getString("fileId").equals("remote") && p.getString("target").equals("desktop"));
+                require(p.getString("needsDrive").equals(deny?"yes":"no"));
+            }
+            relay.logout();
+            result.putString("result","RELAY_TRANSFER_PASSED");
+            finish(-1,result);
+        } catch(Throwable failure) {
+            android.util.Log.e("RelayTest","Android test failed",failure);
+            result.putString("result",failure.toString());
+            finish(0,result);
+        }
+    }
+    static final class Mock extends HttpURLConnection {
+        final ByteArrayOutputStream body=new ByteArrayOutputStream();
+        String response;
+        Mock(URL url){super(url);}
+        public void disconnect(){}
+        public boolean usingProxy(){return false;}
+        public void connect(){}
+        public OutputStream getOutputStream(){return body;}
+        public String getHeaderField(String key){
+            if(key.equals("Location"))return "https://www.googleapis.com/upload/drive/v3/files?upload_id=test";
+            if(key.equals("Range") && offset>0)return "bytes=0-"+(offset-1);
+            return null;
+        }
+        public InputStream getInputStream(){return new ByteArrayInputStream(response.getBytes(UTF_8));}
+        public int getResponseCode() throws IOException {
+            try {
+                String path=url.getPath(), auth=getRequestProperty("Authorization");
+                String role="Bearer primary".equals(auth)?"primary":"storage";
+                if(path.endsWith("android-exchange")) {
+                    String ticket=new JSONObject(body.toString("UTF-8")).getString("ticket");
+                    response=new JSONObject().put("role",ticket).put("session",ticket).toString();
+                } else if(path.endsWith("android-token")) {
+                    response=new JSONObject().put("token",new JSONObject(body.toString("UTF-8")).getString("session")).toString();
+                } else if(path.endsWith("/about")) {
+                    response=new JSONObject().put("user",new JSONObject().put("emailAddress",role+"@example.test").put("permissionId",role)).toString();
+                } else if(path.startsWith("/upload/")) {
+                    require("Bearer storage".equals(auth));
+                    if(getRequestMethod().equals("POST"))return 200;
+                    if(body.size()==0) { retried=true; return 308; }
+                    byte[] chunk=body.toByteArray();
+                    for(int i=0;i<chunk.length;i++)require(chunk[i]==data[offset+i]);
+                    offset+=chunk.length;
+                    if(offset<data.length)return 503;
+                    StringBuilder digest=new StringBuilder();
+                    for(byte b:MessageDigest.getInstance("SHA-256").digest(data))digest.append(String.format(Locale.US,"%02x",b&255));
+                    response=new JSONObject().put("id","remote").put("size",data.length).put("sha256Checksum",digest.toString()).toString();
+                } else if(path.endsWith("/permissions")) {
+                    require("Bearer storage".equals(auth));
+                    JSONObject grant=new JSONObject(body.toString("UTF-8"));
+                    require(grant.getString("emailAddress").equals("primary@example.test") && grant.getString("role").equals("reader"));
+                    shared=true;
+                    if(restricted)return 403;
+                    response="{}";
+                } else {
+                    require("Bearer primary".equals(auth));
+                    if(getRequestMethod().equals("GET"))
+                        response="{\"files\":[{\"name\":\"PC\",\"appProperties\":{\"device\":\"desktop\"}}]}";
+                    else {
+                        receipt=body.toString("UTF-8");
+                        response="{\"id\":\"notice\"}";
+                    }
+                }
+                return 200;
+            } catch(Exception e){throw new AssertionError(e);}
+        }
+    }
+}

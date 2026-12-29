@@ -57,6 +57,122 @@ public final class MainActivity extends Activity {
         add(parent, b, 14);
         return b;
     }
+
+    private Relay relay;
+    private LinearLayout accounts;
+    private TextView accountText;
+    private Button send, signIn, linkDrive, logout, refreshDevices;
+    private Spinner devices;
+    private CheckBox secondary;
+    private final java.util.List<String> ids = new java.util.ArrayList<>();
+    private boolean loading;
+
+    private void setupAccounts(LinearLayout root) {
+        relay=new Relay(this);
+        accounts=new LinearLayout(this);
+        accounts.setOrientation(LinearLayout.VERTICAL);
+        add(root,accounts,12);
+        accountText=label(accounts,"",15,GRAY,0);
+        signIn=button(accounts,"Sign in with Google",true,v -> login("primary"));
+        linkDrive=button(accounts,"Add or change storage Drive",false,v -> login("storage"));
+        secondary=new CheckBox(this);
+        secondary.setTextColor(WHITE);
+        add(accounts,secondary,6);
+        devices=new Spinner(this);
+        devices.setMinimumHeight(dp(48));
+        add(accounts,devices,8);
+        refreshDevices=button(accounts,"Refresh receivers",false,v -> load(null));
+        logout=button(accounts,"Sign out of Relay",false,v -> {
+            relay.logout();
+            ids.clear();
+            secondary.setChecked(false);
+            displayAccounts();
+        });
+        displayAccounts();
+    }
+    private void displayAccounts() {
+        boolean signed=!relay.get("primary").isEmpty();
+        int show=signed?View.VISIBLE:View.GONE;
+        devices.setVisibility(show);
+        refreshDevices.setVisibility(show);
+        linkDrive.setVisibility(show);
+        logout.setVisibility(show);
+        signIn.setText(signed?"Switch or renew Google login":"Sign in with Google");
+        secondary.setVisibility(signed && !relay.get("storage").isEmpty()?View.VISIBLE:View.GONE);
+        secondary.setText("Store in "+relay.get("storageEmail"));
+        accountText.setText(signed?"Primary · "+relay.get("primaryEmail"):
+            "Use the same account as your PC. In Relay on PC, open Profile and save a device name.");
+    }
+    private void login(String role) {
+        try { launch(new Intent(Intent.ACTION_VIEW,relay.start(role)),4); }
+        catch (Exception e) { accountText.setText("Could not start sign-in. Try again."); }
+    }
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        handleLogin(intent);
+    }
+    private void handleLogin(Intent intent) {
+        Uri u=intent.getData();
+        if (u!=null && "relaytransfer".equals(u.getScheme()) && "login".equals(u.getHost()) &&
+            "/complete".equals(u.getPath()) && !CopyService.running && !relay.get("verifier").isEmpty()) {
+            load(u.getQueryParameter("ticket"));
+        } else if (!relay.get("primary").isEmpty() && !CopyService.running) load(null);
+    }
+    private void load(String ticket) {
+        if (loading || CopyService.running) return;
+        loading=true;
+        ids.clear();
+        devices.setAdapter(null);
+        accountText.setText(ticket==null?"Looking for registered PCs…":"Finishing sign-in…");
+        new Thread(() -> {
+            try {
+                if (ticket!=null) relay.finish(ticket);
+                java.util.Map<String,String> rows=relay.devices();
+                runOnUiThread(() -> {
+                    if (isDestroyed()) return;
+                    loading=false;
+                    displayAccounts();
+                    java.util.List<String> labels=new java.util.ArrayList<>();
+                    labels.add("Choose receiving device");
+                    labels.addAll(rows.values());
+                    ids.addAll(rows.keySet());
+                    devices.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,labels));
+                    if (rows.isEmpty()) accountText.append("\nSave a PC name in Relay → Profile, then refresh receivers.");
+                });
+            } catch (Exception e) {
+                runOnUiThread(() -> {
+                    loading=false;
+                    displayAccounts();
+                    accountText.append("\n"+(e instanceof Relay.Problem?e.getMessage():"Connection failed. Check your network and sign in again."));
+                });
+            }
+        }).start();
+    }
+    private void confirmSend() {
+        int index=devices.getSelectedItemPosition()-1;
+        if (loading || index<0 || index>=ids.size()) {
+            Toast.makeText(this,"Choose a receiving device first.",Toast.LENGTH_LONG).show();
+            return;
+        }
+        if (size<=0 || size>(15L<<30) || name.matches(".*[<>:\"/\\\\|?*\\x00-\\x1f].*") ||
+            name.endsWith(".") || name.endsWith(" ") ||
+            name.matches("(?i)^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\\..*)?$")) {
+            Toast.makeText(this,"Choose a non-empty file up to 15 GiB with a known size and a Windows-compatible name.",Toast.LENGTH_LONG).show();
+            return;
+        }
+        boolean other=secondary.isChecked() && !relay.get("storage").isEmpty();
+        String role=other?"storage":"primary";
+        Intent job=new Intent(this,CopyService.class).setData(source)
+            .putExtra("filename",name).putExtra("size",size).putExtra("targetDevice",ids.get(index))
+            .putExtra("secondary",other).putExtra("storageId",relay.get(role+"Id")).putExtra("owner",relay.get("primaryId"));
+        new AlertDialog.Builder(this).setTitle("Send to "+devices.getSelectedItem()+"?")
+            .setMessage(name+"\n\nA copy stays in My Drive of "+relay.get(role+"Email")+"."+
+                (other?" Relay will give "+relay.get("primaryEmail")+" read access to this file only.":""))
+            .setNegativeButton("Cancel",null).setPositiveButton("Upload & send",(dialog,which) -> {
+                startForegroundService(job);
+                source=null;
+            }).show();
+    }
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         if (state != null) {
@@ -80,14 +196,14 @@ public final class MainActivity extends Activity {
         icon.setBounds(0,0,dp(42),dp(42));
         brand.setCompoundDrawables(icon,null,null,null);
         brand.setGravity(Gravity.CENTER_VERTICAL);
-        label(root,"Copy a file",32,WHITE,28);
-        label(root,"Choose Drive as the destination to upload, or pick a file from Drive to download.",16,GRAY,6);
+        label(root,"Send to PC",30,WHITE,18);
+        setupAccounts(root);
         LinearLayout panel = new LinearLayout(this);
         panel.setOrientation(LinearLayout.VERTICAL);
         panel.setPadding(dp(18),dp(18),dp(18),dp(18));
         panel.setBackground(fill(0xff1c2b33));
         add(root,panel,20);
-        label(panel,"BACKGROUND COPY",12,MINT,0);
+        label(panel,"BACKGROUND TRANSFER",12,MINT,0);
         selection = label(panel,"",17,WHITE,10);
         selection.setMaxLines(3);
         selection.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
@@ -101,18 +217,20 @@ public final class MainActivity extends Activity {
                 requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"},10);
             else pick();
         });
-        save = button(panel,"Choose destination & copy",true,v -> {
+        send = button(panel,"Send to device",true,v -> confirmSend());
+        save = button(panel,"Copy only · choose folder",false,v -> {
             String type = getContentResolver().getType(source);
             launch(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
                 .setType(type == null ? "application/octet-stream" : type)
                 .putExtra(Intent.EXTRA_TITLE,name), SAVE);
         });
         cancel = button(panel,"Cancel copy",false,v -> CopyService.cancel());
-        label(root,"Device transfers",21,WHITE,28);
-        label(root,"Open Relay in your browser to sign in, send to another device or manage folder pairs. Keep that tab open during web transfers.",15,GRAY,6);
+        label(root,"Receive on PC",21,WHITE,28);
+        label(root,"Open Relay in Chrome or Edge on your PC with the primary account. Choose a download folder when prompted. Copy only saves a regular file without notifying a device.",15,GRAY,6);
         button(root,"Open Relay in browser  ↗",false,v -> launch(new Intent(Intent.ACTION_VIEW,
             Uri.parse("https://relay-gdrive-sync.olog2n.workers.dev/")),3));
         setContentView(scroll);
+        handleLogin(getIntent());
     }
     private void launch(Intent intent, int code) {
         try { startActivityForResult(intent,code); }
@@ -155,7 +273,11 @@ public final class MainActivity extends Activity {
     private final Runnable refresh = new Runnable() {
         public void run() {
             boolean busy = CopyService.running;
-            selection.setText(busy ? "Copy in progress" : source == null ? "No file selected" : name);
+            selection.setText(busy ? "Transfer in progress" : source == null ? "No file selected" : name);
+            accounts.setVisibility(busy ? View.GONE : View.VISIBLE);
+            for (Button b : new Button[]{signIn,linkDrive,refreshDevices,logout}) b.setEnabled(!loading);
+            send.setVisibility(!busy && source!=null && !relay.get("primary").isEmpty()?View.VISIBLE:View.GONE);
+            send.setEnabled(!loading);
             status.setText(busy ? CopyService.message : source == null ?
                 CopyService.last(MainActivity.this) : "In the next window, choose a folder and tap Save.");
             choose.setVisibility(busy ? View.GONE : View.VISIBLE);
@@ -164,7 +286,7 @@ public final class MainActivity extends Activity {
             progress.setVisibility(busy ? View.VISIBLE : View.GONE);
             progress.setIndeterminate(CopyService.percent < 0);
             progress.setProgress(CopyService.percent);
-            handler.postDelayed(this,600);
+            handler.postDelayed(this,400);
         }
     };
     @Override protected void onResume() { super.onResume(); refresh.run(); }

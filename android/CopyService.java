@@ -63,16 +63,29 @@ public final class CopyService extends Service {
         running = true;
         startForeground(1,notice(message,true));
         remember("Copy interrupted." + PARTIAL);
-        Uri target = intent.getParcelableExtra("target");
-        new Thread(() -> transfer(intent.getData(),target,intent.getLongExtra("size",-1))).start();
+        new Thread(() -> transfer(intent)).start();
         return START_NOT_STICKY;
     }
-    private void transfer(Uri source, Uri target, long size) {
+    private void transfer(Intent intent) {
+        Uri source = intent.getData(), target = intent.getParcelableExtra("target");
+        long size = intent.getLongExtra("size",-1);
+        boolean sending = intent.hasExtra("targetDevice");
         PowerManager.WakeLock lock = getSystemService(PowerManager.class)
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"Relay:Copy");
         String result;
         try {
             lock.acquire(6L * 60 * 60 * 1000);
+            if (sending) {
+                result = new Relay(this).send(this,intent,() -> cancelled,bytes -> {
+                    percent = (int)Math.min(99,100.0 * bytes / size);
+                    message = "Uploading to Drive · " + percent + "%";
+                    long now = SystemClock.elapsedRealtime();
+                    if (now-lastReport>1000) {
+                        lastReport=now;
+                        notifications.notify(1,notice(message,true));
+                    }
+                });
+            } else {
             try (InputStream in = getContentResolver().openInputStream(source);
                  OutputStream out = getContentResolver().openOutputStream(target,"w")) {
                 if (in == null || out == null) throw new IOException();
@@ -88,8 +101,13 @@ public final class CopyService extends Service {
                 message = "Finishing copy…";
             }
             result = "Copy saved. For cloud destinations, check sync in the provider app.";
-        } catch (IOException | RuntimeException e) {
+            }
+        } catch (Relay.Problem e) {
+            result = e.getMessage();
+        } catch (Exception e) {
             result = (cancelled ? "Copy cancelled." : "Copy failed. Check access and free space.") + PARTIAL;
+            if (sending) result = cancelled ? "Send cancelled. Check My Drive for a completed copy." :
+                "Send failed. Check your connection, sign in again and retry.";
         } finally {
             if (lock.isHeld()) lock.release();
         }
