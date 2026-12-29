@@ -57,15 +57,13 @@ jobs:
             adb shell input keyevent 82
           done
           grep -q 'Sign in with Google' "$RUNNER_TEMP/relay.xml"
-          if ! grep -q 'Choose file' "$RUNNER_TEMP/relay.xml"; then
-            adb shell input swipe 450 1250 450 420 400
-            sleep 1
-            adb shell uiautomator dump /sdcard/relay.xml
-            adb shell cat /sdcard/relay.xml > "$RUNNER_TEMP/relay.xml"
+          grep -q 'Welcome to Relay' "$RUNNER_TEMP/relay.xml"
+          if grep -q 'Choose file' "$RUNNER_TEMP/relay.xml"; then
+            echo 'File controls should be hidden before sign-in'
+            exit 1
           fi
-          grep -q 'Choose file' "$RUNNER_TEMP/relay.xml"
           adb shell pidof io.github.shifancp.relay
-      - name: Exercise native account selection and interrupted Drive upload
+      - name: Test account selection, interrupted upload and multi-chunk download
         run: |
           adb install -r android/out/Relay.apk
           adb shell am instrument -w io.github.shifancp.relay/.DeviceTest | tee "$RUNNER_TEMP/result"
