@@ -379,6 +379,7 @@ const mobileRows=[pointer]
 const reads=[]
 let mobileSaved,dialogs=0,canRead=false
 const incoming=transfers({api:'https://www.googleapis.com/drive/v3/files',
+ pickFolder:async()=>autoRoot,
  request:async(url,opts={})=>{
   if(url.includes('alt=media')){reads.push('primary');return file}
   if(url.includes('/blocked?'))return {capabilities:{canDownload:canRead}}
@@ -448,3 +449,21 @@ assert.equal($('waitingQueue').children.length,1)
 assert($('waitingQueue').textContent.includes('batch-one'))
 assert($('deliveryLog').textContent.includes('batch-two'))
 console.log('Private descriptions, unique transfer IDs, independent queue selection and receipts passed')
+const autoRoot={
+ name:'Relay inbox', queryPermission:async()=> 'granted',
+ async getFileHandle(name,options){
+  if(!options?.create)throw new DOMException('missing','NotFoundError')
+  return {getFile:async()=>mobileSaved,createWritable:async()=>({write:async b=>{mobileSaved=b},close:async()=>{}})}
+ }
+}
+const prompts=dialogs
+$('autoFolder').click()
+await wait()
+assert.equal(dialogs,prompts)
+assert.equal(mobileRows.at(-1).appProperties.batch,'batch-one')
+assert.equal($('waitingQueue').children.length,0)
+assert.match($('autoStatus').textContent,/Relay inbox/)
+$('disableAuto').click()
+await wait()
+assert.equal($('disableAuto').hidden,true)
+console.log('Automatic delivery verified a pending batch without another prompt and could be disabled')
