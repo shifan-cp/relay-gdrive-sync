@@ -1,8 +1,15 @@
 import assert from 'node:assert/strict'
-import worker from '../server/worker.mjs'
+import worker,{RelaySessions} from '../server/worker.mjs'
+import { DatabaseSync } from 'node:sqlite'
 
+const sql=new DatabaseSync(':memory:')
+const object=new RelaySessions({storage:{sql:{exec(query,...args){
+ const rows=sql.prepare(query).all(...args)
+ return {toArray:()=>rows}
+}}}})
+const registry={idFromName:name=>name,get:()=>({fetch:(url,opts)=>object.fetch(new Request(url,opts))})}
 const base='https://relay.example'
-const env={SESSION_KEY:Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64'),
+const env={SESSIONS:registry,SESSION_KEY:Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64'),
   GOOGLE_CLIENT_ID:'test',GOOGLE_CLIENT_SECRET:'fake',STORAGE_CLIENT_ID:'dedicated',
   STORAGE_CLIENT_SECRET:'fake',STORAGE_REFRESH_TOKEN:'refresh',STORAGE_ENABLED:'true'}
 const call=(path,cookie='',body=null,headers={})=>worker.fetch(new Request(base+'/auth/'+path,{
@@ -11,6 +18,8 @@ const call=(path,cookie='',body=null,headers={})=>worker.fetch(new Request(base+
 const batch=crypto.randomUUID(),part=crypto.randomUUID()
 const payload=JSON.stringify({operation:'write',batch,part,size:4})
 const scope='https://www.googleapis.com/auth/drive'
+const folders=[]
+let cleanups=0, createdTime=new Date().toISOString()
 let stored, rejectUpload=false, redirectRenewal=true, sessionUrl='https://www.googleapis.com/upload/drive/v3/files?upload_id=opaque'
 globalThis.fetch=async (url,options={})=>{
   const u=new URL(url),auth=options.headers?.Authorization
@@ -24,10 +33,6 @@ globalThis.fetch=async (url,options={})=>{
     return Response.json({refresh_token:account,access_token:account,scope:scope+' '+scope+'.appdata'})
   }
   if(u.pathname.endsWith('/about'))return Response.json({user:{permissionId:auth.slice(7)}})
-  if(u.pathname.endsWith('/proof')){
-    assert.equal(auth,'Bearer ownerA')
-    return Response.json({spaces:['appDataFolder'],appProperties:proof})
-  }
   assert.equal(auth,'Bearer server')
   if(url===sessionUrl) {
     if(options.headers['Content-Range']==='bytes */4')return new Response(null,{status:308,headers:{Range:'bytes=0-1'}})
@@ -46,8 +51,21 @@ globalThis.fetch=async (url,options={})=>{
       cleanups++
       return Response.json({trashed:true})
     }
-    return Response.json({...stored,ownedByMe:true,size:'4',sha256Checksum:'abc'})
+    return Response.json({...stored,createdTime,ownedByMe:true,size:'4',sha256Checksum:'abc'})
   }
+  if(options.method==='POST'){
+    const folder=JSON.parse(options.body)
+    assert.deepEqual(folder.parents,['rootFolder'])
+    folders.push({...folder,id:'folder'+(folders.length+1),ownedByMe:true,shared:false})
+    return Response.json({id:folders.at(-1).id})
+  }
+  if(u.searchParams.get('q').includes('createdTime')){
+    const row={...stored,createdTime,id:'item',ownedByMe:true,mimeType:'image/jpeg'}
+    return Response.json({files:[row,{...row,id:'recent',createdTime:new Date().toISOString()},
+      {...row,id:'private',ownedByMe:false},{...row,id:'folder',mimeType:'application/vnd.google-apps.folder'},
+      {...row,id:'personal',appProperties:{kind:'other'}}]})
+  }
+  if(u.searchParams.get('q').includes('relay-batch-folder'))return Response.json({files:folders.filter(f=>u.searchParams.get('q').includes(f.appProperties.batch))})
   if(u.searchParams.get('q').includes('relay-temp-folder'))return Response.json({files:[{id:'rootFolder',shared:false,ownedByMe:true}]})
   return Response.json({files:[]})
 }
@@ -105,21 +123,43 @@ assert(phone.ticket)
 assert.equal((await call('storage-chunk','','file',{...upload,...mobile,'X-Relay-Ticket':phone.ticket})).status,200)
 const pc=await (await call('storage-open',a,query)).json()
 assert.equal(await (await call('storage-chunk',a,null,{...read,'X-Relay-Ticket':pc.ticket})).text(),'file')
-let cleanups=0
-const proof={protocol:'relay-transfer-1',kind:'receipt',parcel:'item',digest:'abc',batch,part:batch}
 const cleanup=JSON.stringify({operation:'cleanup',id:'item',receipt:'proof'})
-proof.confirmation='manual'
-assert.equal((await call('storage-open',a,cleanup)).status,403)
-delete proof.confirmation
-proof.digest='wrong'
-assert.equal((await call('storage-open',a,cleanup)).status,403)
-proof.digest='abc'
-stored.appProperties.owner='another'
-assert.equal((await call('storage-open',a,cleanup)).status,403)
-stored.appProperties.owner='ownerA'
+const retained=await call('storage-open','',cleanup,mobile)
+assert.equal((await retained.json()).retained,true)
 assert.equal(cleanups,0)
-assert.equal((await call('storage-open','',cleanup,mobile)).status,200)
+assert.equal(folders.length,1)
+assert.equal(folders[0].name.split(' · ')[0],batch)
+assert.match(folders[0].name,/\d{4}-\d\d-\d\d \d\d-\d\d-\d\d UTC$/)
+assert.deepEqual(stored.parents,['folder1'])
+assert.equal((await call('storage-open',b,payload)).status,200)
+assert.equal(folders.length,2)
+assert.deepEqual(stored.parents,['folder2'])
+const independent=JSON.stringify({operation:'write',batch:crypto.randomUUID(),part,size:4})
+assert.equal((await call('storage-open',a,independent)).status,200)
+assert.deepEqual(stored.parents,['folder3'])
+createdTime=new Date(Date.now()-72*3600000-10).toISOString()
+assert.equal((await call('storage-open',a,query)).status,410)
+await worker.scheduled({},env)
 assert.equal(cleanups,1)
+const sessions=async(cookie,headers={})=>(await (await call('sessions',cookie,'{}',headers)).json()).sessions
+const rows=await sessions(a)
+assert.equal(rows.length,2)
+assert(rows.some(row=>row.current && row.label==='Web browser'))
+const remote=rows.find(r=>!r.current)
+assert.equal(remote.label,'Android')
+const revoke=JSON.stringify({id:remote.id})
+assert.equal((await call('revoke-session',b,revoke)).status,200)
+assert.equal((await sessions('',mobile)).length,2)
+assert.equal((await sessions(b)).length,1)
+assert.equal((await call('revoke-session',a,revoke)).status,200)
+assert.equal((await call('sessions','','{}',mobile)).status,401)
+assert.equal((await call('android-token','',JSON.stringify(linked))).status,401)
+assert.equal((await call('storage-chunk','','file',{...upload,...mobile,'X-Relay-Ticket':phone.ticket})).status,401)
+assert.equal((await sessions(a)).length,1)
+assert.equal((await call('logout',b)).status,200)
+assert.equal((await call('token',b)).status,401)
+assert.equal((await call('token',a)).status,200)
+console.log('Account-scoped session listing, cross-account isolation, logout and mobile revocation passed')
 env.STORAGE_ENABLED='false'
 assert.equal((await call('storage-open',a,payload)).status,403)
 console.log('Temporary upload, status probe, protected download, isolation and disabled state passed')

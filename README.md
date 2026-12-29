@@ -8,7 +8,7 @@
   <a href="#set-up-your-own-relay">Self-host</a>
 </p>
 
-Relay uses your Google Drive to carry files between devices. Once the upload finishes, you can shut down your laptop and collect the files on your phone whenever you're ready. Personal copies stay in Drive. Verified temporary copies move to Drive trash when cleanup succeeds.
+Relay uses your Google Drive to carry files between devices. Once the upload finishes, you can shut down your laptop and collect the files on your phone whenever you're ready. Personal copies stay in Drive. Relay temporary copies remain for 72 hours after upload, including after a successful download.
 
 | Send once | Repeat a transfer | Check delivery |
 | --- | --- | --- |
@@ -21,14 +21,18 @@ Relay uses your Google Drive to carry files between devices. Once the upload fin
 | Platform | Availability | How to get it |
 | --- | --- | --- |
 | Web | Available for invited accounts | [Open Relay](https://relay-gdrive-sync.olog2n.workers.dev/) or [host your own copy](#set-up-your-own-relay) |
-| Android 8.0+ | Early access | [Download Relay 0.4.0 APK](https://github.com/shifan-cp/relay-gdrive-sync/releases/download/v0.4.0/Relay-0.4.0.apk) |
-| Windows with Microsoft Edge | Early access | [Download Relay Setup](https://github.com/shifan-cp/relay-gdrive-sync/releases/download/v0.4.0/Relay-Setup-0.4.0.exe) |
+| Android 8.0+ | Early access | [Download Relay 0.4.1 APK](https://github.com/shifan-cp/relay-gdrive-sync/releases/download/v0.4.1/Relay-0.4.1.apk) |
+| Windows with Microsoft Edge | Early access | [Download Relay Setup](https://github.com/shifan-cp/relay-gdrive-sync/releases/download/v0.4.1/Relay-Setup-0.4.1.exe) |
+
+**Profile** · Open Profile on PC or Profile &amp; sessions on Android. Refresh to see active sign-ins for the same primary account. Removing a session blocks future Relay renewals and temporary transfers. Previously issued Google access tokens can remain valid until expiry. Sign in again on that device to start a new session. A registered transfer destination and a login session are separate.
+
+**Folders and speed** · If a folder loses write permission, select **Choose another folder** in the inbox. Use a private writable directory such as Documents/Relay. Change the automatic download folder separately to use that location for future transfers. Activity shows measured upload and download rates as chunks finish.
 
 **PC → Android** · Sign in on Android and refresh the inbox to register the phone. In **Send** on PC, choose the matching Android ID and storage option, then **Send a whole folder** or select files and send. Tap **Receive from PC** on the phone and choose a parent folder for all waiting transfers. Use a private folder.
 
 **Sync changes only** · Select one folder on either device, choose its peer, enable this option and send. Receive into the parent folder on the other device. Repeat in either direction to send versions that have not been exchanged in sync mode. Relay compares paths and content hashes against the private transfer history. Conflicts create separate files. Deletions stay local. To restore previously sent files, send without this option. Empty directories are omitted. Android folder sends require nonempty files up to 15 GiB each.
 
-**Windows** · The unsigned per-user installer creates an Edge app shortcut. Choose launch at sign-in during setup, then **Automatic downloads** in Relay and grant persistent folder access. Keep the app open. If access expires, sign in again or choose the folder again. Rerun setup to remove the shortcuts. Build from the repository root with the .NET Framework C# compiler and Microsoft.CSharp.dll using the source in windows/Setup.cs.
+**Windows** · The unsigned per-user installer installs a launcher and an Edge app shortcut. The launcher restores its own window to at least 480 × 560 where the screen allows. Choose launch at sign-in during setup, then **Automatic downloads** in Relay and grant persistent folder access. Keep the app open. If access expires, sign in again or choose the folder again. Rerun setup to remove the shortcuts. Build from the repository root with the .NET Framework C# compiler and Microsoft.CSharp.dll using the source in windows/Setup.cs.
 
 **Android → PC** · In Chrome or Edge on PC, sign in and save a device name in **Profile**. In the [Android app](./android/README.md), sign in with the same primary account, select that PC, choose a file and tap **Send to device**. After the upload finishes, open Relay in the same PC browser profile and choose a download folder. The PC can be offline while the phone sends.
 
@@ -166,7 +170,7 @@ npm run setup:storage -- https://relay-gdrive-sync.YOUR-SUBDOMAIN.workers.dev
 
 Open the loopback link printed in the terminal. The tool looks for one matching client in Downloads, or accepts an explicit JSON path after the origin. Choose the dedicated account. Review the email locally and confirm to save the storage client credentials and refresh token as separate Cloudflare secrets. The tool checks token renewal and requests only Google's drive.file scope. Setup expires after 20 minutes. This provisions credentials only. It does not enable public storage or change the Drive used for existing transfers.
 
-Keep temporary uploads disabled until ready. The separate Worker setting `STORAGE_ENABLED=true` makes the option available to authenticated users after provisioning. Temporary data travels through the Worker, and the operator can read file contents. The dedicated Drive receives random identifiers instead of original names or descriptions. A session-bound access check protects downloads. The service checks existing storage against 30 GiB per account before each upload. Concurrent uploads can exceed this threshold. After a verified receipt, Relay requests that the operator-managed file move to Drive trash. Failed requests can leave copies behind. Personal Drive files remain untouched.
+Keep temporary uploads disabled until ready. The separate Worker setting `STORAGE_ENABLED=true` makes the option available to authenticated users after provisioning. Temporary data travels through the Worker, and the operator can read file contents. The dedicated Drive receives random identifiers instead of original names or descriptions. A session-bound access check protects downloads. The service checks existing storage against 30 GiB per account before each upload. Concurrent uploads can exceed this threshold. New transfers have separate folders labeled with the transfer ID and UTC creation time. Downloads close after 72 hours per file. A scheduled Worker checks every five minutes and moves up to 40 expired Relay files per run to Drive trash. Backlogs or service failures may delay trashing. Empty transfer folders are left intact to avoid deleting unrelated contents. Personal Drive files remain untouched.
 
 ## Development
 

@@ -887,3 +887,21 @@ body:has(#workspace:not([hidden])) {
 #modal .drivePicker small {
   overflow-wrap: anywhere;
 }
+
+/* Keep navigation reachable in narrow app windows and at high zoom. */
+#workspace #tabs {
+  overflow-x: auto;
+  scrollbar-width: thin;
+  overscroll-behavior-x: contain;
+}
+#workspace #tabs button {
+  flex: 1 0 65px;
+  min-height: 54px;
+  white-space: nowrap;
+}
+@media (pointer: fine) {
+  #welcome, #workspace { min-width: 360px; min-height: 440px; }
+}
+@media (max-height: 360px) {
+  #workspace #tabs { position: sticky; bottom: 0; left: auto; transform: none; }
+}

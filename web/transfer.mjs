@@ -1,4 +1,4 @@
-import { chunk, driveDownload, fileDigest, limit, presence, uploadChunks, uploadQueue, uploadRanges } from './queue.mjs'
+import { byteRate, chunk, driveDownload, fileDigest, limit, presence, uploadChunks, uploadQueue, uploadRanges } from './queue.mjs'
 import { parallel } from './jobs.mjs'
 import { staging } from './staging.mjs'
 import { folderFiles } from './mobile.mjs'
@@ -16,6 +16,7 @@ async function storageRequest(action, body, signal, headers = {}) {
   })
   if (!response.ok && response.status !== 308) {
     const message = response.status === 413 ? 'Temporary storage limit reached. Use your own Drive.' :
+      response.status === 410 ? 'Temporary copy expired after 3 days. Send it again.' :
       response.status === 404 ? 'Temporary file unavailable. Ask the sender to send it again.' :
       'Temporary storage unavailable. Check your sign-in and retry.'
     throw Object.assign(Error(message), { retry: response.status >= 500 || response.status === 429 })
@@ -63,9 +64,15 @@ function pathParts(path) {
     throw Error('Use folder and file names valid on both PC and phone.')
   return parts
 }
+function expired(row) {
+  return row.appProperties.temporary === 'yes' && Date.parse(row.createdTime) + 72 * 3600000 <= Date.now()
+}
 export function folderHistory(rows, local, peer) {
+  const received = new Set(rows.filter(r=>r.appProperties.kind==='receipt').map(r=>r.appProperties.parcel))
   const known = new Map()
-  for (const {name,appProperties:p} of rows) {
+  for (const row of rows) {
+    const {name,appProperties:p} = row
+    if (expired(row) && !received.has(p.fileId)) continue
     if (!['mobile','delivery'].includes(p.kind) || p.sync !== 'yes' ||
         !((p.sender === local && p.target === peer) || (p.sender === peer && p.target === local))) continue
     if (!known.has(name)) known.set(name,new Set())
@@ -147,7 +154,8 @@ export function deliveryHistory(rows, self) {
   for (const row of rows) {
     const p = row.appProperties
     if (!isParcel(p) || (p.sender !== self.id && !intendedFor(row, rows, self))) continue
-    active.push(entry(row, 'Waiting'))
+    if (expired(row)) recent.push(entry(row,'Expired'))
+    else active.push(entry(row, 'Waiting'))
   }
   for (const [id, row] of receipts)
     if (!pending.has(id))
@@ -267,7 +275,32 @@ export function transfers({
     account,
     registrations = []
   const destinations = new Map(),
-    deferred = new Set()
+    deferred = new Set(),
+    denied = new Set()
+  const folderError = e => ['NotAllowedError','SecurityError','NoModificationAllowedError','NotFoundError'].includes(e?.name)
+  const accessHelp = 'Folder access lost. Choose a writable folder such as Documents/Relay. Your files are still queued.'
+  async function writable(folder) {
+    if (!folder?.queryPermission) return true
+    try { return await folder.queryPermission({mode:'readwrite'}) === 'granted' }
+    catch { return false }
+  }
+  function changeDestination(key) {
+    if (!active() || !self) return
+    // Open the picker directly in the click handler while user activation is valid.
+    run(async () => {
+      try {
+        const folder = await pickFolder('readwrite')
+        await checkInbox({handle:folder,label:folder.name})
+        if (!await writable(folder)) throw Error(accessHelp)
+        destinations.set(key,folder)
+        denied.delete(key)
+        deferred.delete(key)
+        paused.delete(key)
+      } catch(e) {
+        if (e.name !== 'AbortError') status(e.message)
+      }
+    }).then(() => { if (destinations.has(key)) poll() })
+  }
   let uploadFolder,
     extra = null,
     sourceFiles = [],
@@ -316,8 +349,12 @@ export function transfers({
     $('uploadCount').textContent =
       queue.jobs.filter((j) => !['Uploaded', 'Cancelled'].includes(j.state)).length + ' active'
     const state = job.state === 'Queued' && !navigator.onLine ? 'Waiting for connection' : job.state
+    if (job.state === 'Uploading' && !job.rate) job.rate = byteRate()
+    if (job.rate) job.speed = job.rate(job.bytes + job.partial)
+    if (job.state !== 'Uploading') job.rate = null
     view.detail.textContent = [
       state,
+      ['Uploading','Uploaded'].includes(job.state) && job.speed && '↑ ' + job.speed,
       job.done + ' / ' + job.total + ' files',
       Math.floor((100 * view.bar.value) / view.bar.max) + '%',
       job.message
@@ -552,6 +589,7 @@ export function transfers({
   }
   let requestedBatch
   function openBatch(id) {
+    if (denied.has(id)) return changeDestination(id)
     requestedBatch = id
     deferred.delete(id)
     poll()
@@ -559,7 +597,7 @@ export function transfers({
   function inboxCards(rows) {
     const groups = new Map()
     for (const row of rows) {
-      if (!isParcel(row.appProperties) || !intendedFor(row, rows, self)) continue
+      if (!isParcel(row.appProperties) || expired(row) || !intendedFor(row, rows, self)) continue
       const key = row.appProperties.batch || row.id
       if (!groups.has(key)) groups.set(key, [])
       groups.get(key).push(row)
@@ -574,7 +612,7 @@ export function transfers({
       code.className = 'transferId'
       const sender = p.phone || registrations.find(r => r.appProperties.device === p.sender)?.name || 'another device'
       detail.textContent = 'From ' + sender + ' · ' + fileCount(items.length) + ' waiting · ' + item.name
-      open.textContent = 'Review transfer'
+      open.textContent = denied.has(key) ? 'Choose another folder' : 'Review transfer'
       open.onclick = () => openBatch(key)
       box.append(title, code, detail, open)
       return box
@@ -628,6 +666,7 @@ export function transfers({
     showTarget()
     const outgoing = new Map()
     for (const row of rows) {
+      if (expired(row)) continue
       const p = row.appProperties
       if (!isParcel(p) || p.sender !== self.id) continue
       const key = p.batch || row.id
@@ -717,11 +756,6 @@ export function transfers({
       ...extra
     }, null, undefined, space, request, file.description)
     if (!receipt.id || receipt.appProperties?.parcel !== file.id) throw Error('Receipt not confirmed.')
-    if (!manual && p.temporary === 'yes') {
-      try {
-        await storageRequest('open', JSON.stringify({operation:'cleanup',id:file.id,receipt:receipt.id}), new AbortController().signal)
-      } catch { $('cleanupStatus').textContent = 'Saved and verified. Temporary cleanup pending.' }
-    }
   }
   async function check() {
     const rows = await records()
@@ -732,7 +766,7 @@ export function transfers({
     } catch {
       warning = ' Could not update last seen.'
     }
-    const waiting = rows.filter((r) => isParcel(r.appProperties) && intendedFor(r, rows, self))
+    const waiting = rows.filter((r) => isParcel(r.appProperties) && !expired(r) && intendedFor(r, rows, self))
     // Older Android versions marked unshared copies. Retry as the primary
     // account so granting access in Drive repairs them without a new login.
     for (const item of waiting.filter(r => r.appProperties.needsDrive === 'yes')) {
@@ -756,7 +790,7 @@ export function transfers({
       return
     }
     const keys = new Set(waiting.map((item) => item.appProperties.batch || item.id))
-    for (const set of [deferred, destinations, paused])
+    for (const set of [deferred, destinations, paused, denied])
       for (const key of set.keys()) if (!keys.has(key)) set.delete(key)
     if (!waiting.length) {
       status('Last check ' + new Date().toLocaleTimeString() + warning)
@@ -773,12 +807,17 @@ export function transfers({
     const chosen = requestedBatch
     requestedBatch = null
     // With multiple incoming transfers, let the receiver choose which to open.
-    const automatic = self.downloadFolder && await self.downloadFolder.queryPermission({mode:'readwrite'}) === 'granted'
+    const automatic = self.downloadFolder && await writable(self.downloadFolder)
     if (self.downloadFolder && !automatic) $('autoStatus').textContent = 'Choose the folder again to renew write access.'
     if (!automatic && groups.size > 1)
       for (const key of groups.keys()) if (key !== chosen) deferred.add(key)
     for (const [key, items] of groups) {
-      if (destinations.has(key) || deferred.has(key) || paused.has(key)) continue
+      if (destinations.has(key) && !await writable(destinations.get(key))) {
+        destinations.delete(key)
+        denied.add(key)
+      }
+      if (!destinations.has(key) && self.downloadFolder && !automatic) denied.add(key)
+      if (denied.has(key) || destinations.has(key) || deferred.has(key) || paused.has(key)) continue
       if (items.some(item => item.blocked)) continue
       const sender = items[0].appProperties.phone ||
         registrations.find((r) => r.appProperties.device === items[0].appProperties.sender)?.name ||
@@ -811,6 +850,9 @@ export function transfers({
         if (items.some(item => item.blocked)) {
           view.detail.textContent = 'The sender needs to share this file with ' + primaryEmail + '.'
           button(view, 'Check access again', poll)
+        } else if (denied.has(key)) {
+          view.detail.textContent = accessHelp
+          button(view, 'Choose another folder', () => changeDestination(key))
         } else if (!destinations.has(key)) {
           view.detail.textContent = fileCount(items.length) + ' waiting'
           button(view, 'Download files', () => openBatch(key))
@@ -836,6 +878,8 @@ export function transfers({
       const { signal } = controller
       let done = 0
       if (paused.has(key) || !destinations.has(key)) return
+      const rate = byteRate()
+      let transferred = 0, speed = ''
       const conflicts = []
       for (const item of items) {
         if (signal.aborted) return
@@ -849,10 +893,13 @@ export function transfers({
               rows,
               (bytes) => {
                 view.bar.value = done + bytes / Number(item.size)
+                speed = rate(transferred + bytes)
+                view.detail.textContent = item.name + ' · ↓ ' + speed
               },
               signal
             )
           )
+          transferred += Number(item.size)
           delivered++
           view.bar.value = ++done
         } catch (e) {
@@ -866,6 +913,13 @@ export function transfers({
               continue
             } catch (retryError) { e=retryError }
           }
+          if (folderError(e)) {
+            destinations.delete(key)
+            denied.add(key)
+            deferred.add(key)
+            if (!errors.includes(accessHelp)) errors.push(accessHelp)
+            break
+          }
           if (e.conflict && !copies.has(item.id)) conflicts.push(item.id)
           errors.push(item.name + ' - ' + e.message)
           view.bar.value = done
@@ -873,7 +927,12 @@ export function transfers({
       }
       if (signal.aborted) return
       view.actions.replaceChildren()
-      view.detail.textContent = done + ' / ' + items.length + ' delivered'
+      view.detail.textContent = done + ' / ' + items.length + ' delivered' + (speed ? ' · ↓ ' + speed : '')
+      if (denied.has(key)) {
+        view.detail.textContent = accessHelp
+        button(view,'Choose another folder',()=>changeDestination(key))
+        return
+      }
       if (done === items.length) destinations.delete(key)
       else button(view, 'Retry', poll)
       if (conflicts.length)
@@ -883,6 +942,7 @@ export function transfers({
         })
     })
     for (const result of results) if (result?.error) errors.push(result.error)
+    if (denied.size) inboxCards(rows)
     if (delivered) {
       const current = await records()
       render(current)
@@ -1153,7 +1213,10 @@ export function transfers({
     const folder = await pickFolder('readwrite')
     await checkInbox({handle:folder,label:folder.name})
     await store(account, {...self,downloadFolder:folder})
+    const previous = self.downloadFolder
     self.downloadFolder=folder
+    for (const [key,dir] of destinations) if (dir === previous) destinations.delete(key)
+    denied.clear()
     deferred.clear()
     showAutomatic()
     await check()
@@ -1166,6 +1229,7 @@ export function transfers({
   })
   const init = async (id, user = {}) => {
     paused.clear()
+    denied.clear()
     destinations.clear()
     deferred.clear()
     if (account && account !== id) {

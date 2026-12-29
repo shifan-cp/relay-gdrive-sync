@@ -68,12 +68,51 @@ public final class MainActivity extends Activity {
     private TextView accountText, inbox;
     private EditText description;
     private boolean wasSending;
-    private Button send, signIn, linkDrive, logout, refreshDevices;
+    private Button profile, send, signIn, linkDrive, logout, refreshDevices;
     private Spinner devices;
     private CheckBox secondary, temporary;
     private final java.util.List<String> ids = new java.util.ArrayList<>();
     private boolean loading;
 
+    private void profile(String remove) {
+        if(loading || CopyService.running)return;
+        String account=relay.get("primaryEmail");
+        loading=true;
+        new Thread(()->{
+            try{
+                org.json.JSONArray sessions=relay.sessions(remove);
+                runOnUiThread(()->{
+                    loading=false;
+                    if(isFinishing() || isDestroyed() || !account.equals(relay.get("primaryEmail")))return;
+                    ScrollView scroll=new ScrollView(this);
+                    LinearLayout list=new LinearLayout(this);
+                    list.setOrientation(LinearLayout.VERTICAL);
+                    list.setPadding(dp(18),dp(10),dp(18),dp(16));
+                    scroll.addView(list);
+                    label(list,account,16,MINT,8);
+                    label(list,"Signed-in sessions",20,WHITE,14);
+                    AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Profile").setView(scroll)
+                        .setPositiveButton("Done",null).setNeutralButton("Refresh",(d,w)->profile(null)).create();
+                    for(int i=0;i<sessions.length();i++){
+                        org.json.JSONObject s=sessions.optJSONObject(i);
+                        String name=s.optString("label"),id=s.optString("id");
+                        boolean current=s.optBoolean("current");
+                        label(list,name+(current?" · This session":""),16,WHITE,18);
+                        label(list,"Last active "+java.text.DateFormat.getDateTimeInstance().format(new java.util.Date(s.optLong("seen"))),14,GRAY,5);
+                        if(!current)button(list,"Remove session",false,v->new AlertDialog.Builder(this)
+                            .setMessage("Sign out "+name+"? Relay access ends. Existing Google access can last until it expires.")
+                            .setNegativeButton("Cancel",null).setPositiveButton("Remove",(d,w)->{dialog.dismiss();profile(id);}).show());
+                    }
+                    dialog.show();
+                });
+            }catch(Exception e){
+                runOnUiThread(()->{
+                    loading=false;
+                    Toast.makeText(this,e instanceof Relay.Problem?e.getMessage():"Refresh your inbox or renew sign-in to see sessions.",Toast.LENGTH_LONG).show();
+                });
+            }
+        }).start();
+    }
     private void setupAccounts(LinearLayout root) {
         relay=new Relay(this);
         accounts=new LinearLayout(this);
@@ -81,6 +120,7 @@ public final class MainActivity extends Activity {
         add(root,accounts,12);
         accountText=label(accounts,"",15,GRAY,0);
         signIn=button(accounts,"Sign in with Google",true,v -> login("primary"));
+        profile=button(accounts,"Profile & sessions",false,v->profile(null));
         linkDrive=button(accounts,"Add or change storage Drive",false,v -> login("storage"));
         secondary=new CheckBox(this);
         secondary.setTextColor(WHITE);
@@ -96,7 +136,7 @@ public final class MainActivity extends Activity {
         add(accounts,devices,8);
         refreshDevices=button(accounts,"Refresh receivers & inbox",false,v -> load(null));
         logout=button(accounts,"Sign out of Relay",false,v -> {
-            relay.logout();
+            relay.signOut();
             description.setText("");
             inbox.setText("");
             inbox.setVisibility(View.GONE);
@@ -111,6 +151,7 @@ public final class MainActivity extends Activity {
     private void displayAccounts() {
         boolean signed=!relay.get("primary").isEmpty();
         int show=signed?View.VISIBLE:View.GONE;
+        profile.setVisibility(show);
         devices.setVisibility(show);
         refreshDevices.setVisibility(show);
         linkDrive.setVisibility(show);
@@ -148,6 +189,7 @@ public final class MainActivity extends Activity {
             try {
                 if (ticket!=null) relay.finish(ticket);
                 String phone=relay.registerPhone();
+                try { relay.sessions(null); } catch(Exception ignored) {}
                 java.util.Map<String,String> rows=relay.devices();
                 runOnUiThread(() -> {
                     if (isDestroyed()) return;
@@ -198,7 +240,7 @@ public final class MainActivity extends Activity {
         AlertDialog.Builder dialogBuilder=new AlertDialog.Builder(this);
         if (other) dialogBuilder.setView(fallback);
         dialogBuilder.setTitle("Send to "+devices.getSelectedItem()+"?")
-            .setMessage(name+"\n\n"+(temp?"Relay temporary storage is managed by the operator, who can access file contents. Keep your original. Verified temporary copies move to trash after download.":
+            .setMessage(name+"\n\n"+(temp?"Relay temporary storage is managed by the operator, who can access file contents. Keep your original. Temporary copies move to Drive trash after 3 days, even if downloaded.":
                 "A copy stays in My Drive of "+relay.get(role+"Email")+"."+
                 (other?" Relay will give "+relay.get("primaryEmail")+" read access to this file only. Sign in on the PC with that primary account.":"")))
             .setNegativeButton("Cancel",null).setPositiveButton("Upload & send",(dialog,which) -> {
@@ -353,7 +395,7 @@ public final class MainActivity extends Activity {
             receive.setEnabled(!loading);
             chooseTree.setVisibility(busy?View.GONE:View.VISIBLE);
             accounts.setVisibility(busy ? View.GONE : View.VISIBLE);
-            for (Button b : new Button[]{signIn,linkDrive,refreshDevices,logout}) b.setEnabled(!loading);
+            for (Button b : new Button[]{signIn,linkDrive,refreshDevices,logout,profile}) b.setEnabled(!loading);
             send.setVisibility(!busy && source!=null && !relay.get("primary").isEmpty()?View.VISIBLE:View.GONE);
             send.setEnabled(!loading);
             description.setVisibility(send.getVisibility());

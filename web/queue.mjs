@@ -16,6 +16,30 @@ export async function fileDigest(file, signal, progress) {
   return hex(digest)
 }
 
+export function byteRate(now = () => performance.now()) {
+  let start = now(), base = 0, previous = 0, label = ''
+  return (bytes) => {
+    const time = now()
+    if (bytes < previous) {
+      base = bytes
+      start = time
+      label = ''
+    }
+    previous = bytes
+    const elapsed = time - start
+    if (bytes > base && elapsed > 0) {
+      const rate = (bytes - base) * 1000 / elapsed
+      const unit = rate >= 1048576 ? 'MB/s' : rate >= 1024 ? 'KB/s' : 'B/s'
+      label = (rate / (unit === 'MB/s' ? 1048576 : unit === 'KB/s' ? 1024 : 1)).toFixed(1) + ' ' + unit
+      if (elapsed >= 1500) {
+        base = bytes
+        start = time
+      }
+    }
+    return label
+  }
+}
+
 export function presence(value, now = Date.now()) {
   const time = Number(value)
   if (!Number.isFinite(time) || time <= 0) return 'Last seen unknown'

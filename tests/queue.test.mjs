@@ -1,4 +1,12 @@
 import assert from 'node:assert/strict'
+import {byteRate} from '../web/queue.mjs'
+let sampleTime=0
+const meter=byteRate(()=>sampleTime)
+sampleTime=2000
+assert.equal(meter(2097152),'1.0 MB/s')
+sampleTime=3000
+assert.equal(meter(2098176),'1.0 KB/s')
+assert.equal(meter(0),'')
 import {createHash} from 'node:crypto'
 import {chunk,fileDigest,presence,uploadChunks,uploadQueue,limit,ranges,streamDigest} from '../web/queue.mjs'
 import {deliver} from '../web/transfer.mjs'

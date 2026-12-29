@@ -1,4 +1,5 @@
 const files = 'https://www.googleapis.com/drive/v3/files'
+const retention = 72 * 60 * 60 * 1000
 const maxBytes = 15 * 1024 ** 3
 const chunk = 8 * 1024 ** 2
 const storeKind = 'relay-temp-v1'
@@ -51,7 +52,7 @@ async function list(token,q,fields) {
   return rows
 }
 
-async function folder(token) {
+async function rootFolder(token) {
   const props={kind:'relay-temp-folder-v1'}
   const existing=await list(token,"appProperties has { key='kind' and value='relay-temp-folder-v1' }",'id,ownedByMe,shared')
   const found=existing.files.find(row=>row.ownedByMe && row.shared===false)
@@ -62,6 +63,53 @@ async function folder(token) {
   })
   if(!created.ok)throw new StorageFailure('folder')
   return (await created.json()).id
+}
+
+async function folder(token,owner,batch) {
+  const kind='relay-batch-folder-v1'
+  const existing=await list(token,"appProperties has { key='kind' and value='"+kind+"' } and appProperties has { key='batch' and value='"+batch+"' }",
+    'id,ownedByMe,shared,mimeType,appProperties')
+  const mimeType='application/vnd.google-apps.folder'
+  const found=existing.files.find(f=>f.ownedByMe && f.shared===false && f.mimeType===mimeType &&
+    f.appProperties?.owner===owner && f.appProperties.batch===batch)
+  if(found)return found.id
+  const parent=await rootFolder(token)
+  if(!parent)throw new StorageFailure('folder')
+  const timestamp=new Date().toISOString().slice(0,19).replace('T',' ').replaceAll(':','-')
+  const created=await drive(files+'?fields=id',token,{
+    method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({name:batch+' · '+timestamp+' UTC',mimeType,parents:[parent],
+      appProperties:{kind,owner,batch}})
+  })
+  if(!created.ok)throw new StorageFailure('folder')
+  return (await created.json()).id
+}
+
+// Only tagged, operator-owned file payloads can expire. Never trash a folder
+// recursively, since it might also contain files added outside Relay.
+export async function expireStorage(env,now=Date.now()) {
+  if(!enabled(env))return 0
+  const token=await storageToken(env)
+  const cutoff=now-retention
+  const q="appProperties has { key='kind' and value='"+storeKind+"' } and createdTime <= '"+new Date(cutoff).toISOString()+"'"
+  const rows=await list(token,q,'id,createdTime,ownedByMe,mimeType,appProperties')
+  let count=0, failures=0
+  for(const file of rows.files) {
+    const p=file.appProperties
+    if(!file.ownedByMe || !file.id || !safeId.test(file.id) || !file.mimeType ||
+        file.mimeType.startsWith('application/vnd.google-apps.') ||
+        p?.kind!==storeKind || !p.owner || !safeId.test(p.owner) || !uuid.test(p.batch) ||
+        !uuid.test(p.part) || !(Date.parse(file.createdTime)<=cutoff))continue
+    const response=await drive(files+'/'+file.id+'?fields=trashed',token,{
+      method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({trashed:true})
+    })
+    if(response.ok && (await response.json()).trashed)count++
+    else failures++
+    // Bound subrequests per invocation. Trashed rows drop out on the next run.
+    if(count+failures>=40)break
+  }
+  if(failures)throw new StorageFailure('expiry')
+  return count
 }
 
 // A transfer ID labels a batch. Access requires the signed-in primary session,
@@ -81,33 +129,19 @@ async function startStorage(env, grant, params, seal) {
   const owner=(await about.json()).user?.permissionId
   if(!owner||!safeId.test(owner))return fail(403)
   const token=await storageToken(env)
-  if(params.operation==='cleanup') {
-    const {id,receipt}=params
-    if(!id||!receipt||!safeId.test(id)||!safeId.test(receipt))return fail(400)
-    const proof=await drive(files+'/'+receipt+'?fields=spaces,trashed,appProperties',grant)
-    if(!proof.ok)return fail(403)
-    const row=await proof.json(), p=row.appProperties
-    if(!row.spaces?.includes('appDataFolder')||row.trashed||p?.kind!=='receipt'||
-       p.protocol!=='relay-transfer-1'||p.confirmation==='manual'||p.parcel!==id)return fail(403)
-    const meta=await drive(files+'/'+id+'?fields=trashed,ownedByMe,sha256Checksum,appProperties',token)
-    if(!meta.ok)return fail(404)
-    const file=await meta.json(), props=file.appProperties
-    if(!file.ownedByMe||props?.kind!==storeKind||props.owner!==owner||
-       !p.digest||file.sha256Checksum!==p.digest||p.batch!==props.batch||p.part!==props.part)return fail(403)
-    if(file.trashed)return ok({cleaned:true})
-    const removed=await drive(files+'/'+id+'?fields=trashed',token,{
-      method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({trashed:true})
-    })
-    return removed.ok&&(await removed.json()).trashed?ok({cleaned:true}):fail(503)
-  }
+  // Old clients ask for cleanup immediately after saving. Only the timer can trash copies.
+  if(params.operation==='cleanup')return ok({cleaned:false,retained:true})
   if(params.operation==='read') {
     if(!params.id||!safeId.test(params.id))return fail(400)
-    const meta=await drive(files+'/'+params.id+'?fields=trashed,ownedByMe,size,appProperties',token)
+    const meta=await drive(files+'/'+params.id+'?fields=trashed,ownedByMe,size,createdTime,appProperties',token)
     if(!meta.ok)return fail(404)
     const file=await meta.json()
     if(file.trashed||!file.ownedByMe||file.appProperties?.kind!==storeKind||
        file.appProperties.owner!==owner)return fail(404)
-    return ok({ticket:await seal({id:params.id,size:Number(file.size)})})
+    const expires=Date.parse(file.createdTime)+retention
+    if(!Number.isFinite(expires))return fail(503)
+    if(expires<=Date.now())return fail(410)
+    return ok({ticket:await seal({id:params.id,size:Number(file.size),expires})})
   }
   const {size,batch,part}=params
   if(params.operation!=='write'||!Number.isSafeInteger(size)||size<1||size>maxBytes||
@@ -116,7 +150,7 @@ async function startStorage(env, grant, params, seal) {
   const previous=existing.files.find(f=>f.appProperties.part===part && f.appProperties.batch===batch)
   if(previous)return ok({id:previous.id,size:previous.size,sha256Checksum:previous.sha256Checksum})
   if(existing.nextPageToken||existing.files.reduce((total,f)=>total+Number(f.size),size)>2*maxBytes)return fail(413)
-  const parent=await folder(token)
+  const parent=await folder(token,owner,batch)
   if(!parent)throw Error()
   const response=await drive('https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id,size,sha256Checksum',token,{
     method:'POST',headers:{'Content-Type':'application/json','X-Upload-Content-Length':String(size),'X-Upload-Content-Type':'application/octet-stream'},
@@ -136,6 +170,7 @@ async function startStorage(env, grant, params, seal) {
 export async function storageChunk(env, request, ticket) {
   if(!enabled(env))return fail(503)
   if(ticket.id) {
+    if(ticket.expires<=Date.now())return fail(410)
     const range=request.headers.get('X-Relay-Range')
     const match=/^bytes=(\d+)-(\d+)$/.exec(range)
     if(!match || +match[2]<+match[1] || +match[2]>=ticket.size || +match[2]-match[1]>=chunk)return fail(400)

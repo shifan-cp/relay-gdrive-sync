@@ -75,25 +75,23 @@ public final class CopyService extends Service {
         String result;
         try {
             lock.acquire(6L * 60 * 60 * 1000);
-            if(intent.getBooleanExtra("receive",false)){
-                result=new Relay(this).receive(this,intent,()->cancelled,n->{
-                    percent=(int)n;
-                    message="Receiving from PC · "+n+"%";
-                    if(SystemClock.elapsedRealtime()-lastReport>1000){
-                        lastReport=SystemClock.elapsedRealtime();
-                        notifications.notify(1,notice(message,true));
-                    }
-                });
-            } else if (sending) {
-                result = new Relay(this).send(this,intent,() -> cancelled,bytes -> {
-                    percent = (int)Math.min(99,100.0 * bytes / size);
-                    message = "Uploading to Drive · " + percent + "%";
-                    long now = SystemClock.elapsedRealtime();
-                    if (now-lastReport>1000) {
-                        lastReport=now;
-                        notifications.notify(1,notice(message,true));
-                    }
-                });
+            boolean receiving=intent.getBooleanExtra("receive",false);
+            if(receiving || sending){
+                Relay relay=new Relay(this);
+                Transfer.Rate speed=new Transfer.Rate(SystemClock.elapsedRealtime());
+                java.util.function.LongConsumer report=bytes->{
+                    long now=SystemClock.elapsedRealtime();
+                    long rate=speed.update(bytes,now);
+                    percent=relay.transferTotal>0?(int)Math.min(99,100.0*bytes/relay.transferTotal):-1;
+                    if(now-lastReport<400 && bytes<relay.transferTotal)return;
+                    message=(receiving?"Downloading":"Uploading")+(percent<0?"":" · "+percent+"%")+
+                        (rate>0?" · "+Formatter.formatFileSize(this,rate)+"/s":"");
+                    lastReport=now;
+                    notifications.notify(1,notice(message,true));
+                };
+                result=receiving?relay.receive(this,intent,()->cancelled,report):
+                    relay.send(this,intent,()->cancelled,report);
+                if(speed.rate>0)result+=" · "+Formatter.formatFileSize(this,speed.rate)+"/s";
             } else {
             try (InputStream in = getContentResolver().openInputStream(source);
                  OutputStream out = getContentResolver().openOutputStream(target,"w")) {

@@ -1,4 +1,4 @@
-import { enabled, openStorage, storageChunk } from './storage.mjs'
+import { expireStorage, enabled, openStorage, storageChunk } from './storage.mjs'
 const scope='https://www.googleapis.com/auth/drive'
 const scopes=[scope,scope+'.appdata']
 const enc=new TextEncoder()
@@ -23,6 +23,53 @@ function reply(data,status=200,value){
  if(status===303){headers.set('Location',data);return new Response(null,{status,headers})}
  return Response.json(data,{status,headers})
 }
+// Only internal binding calls can reach this object. Store identifiers, never OAuth grants.
+export class RelaySessions {
+ constructor(ctx){
+  this.db=ctx.storage.sql
+  this.db.exec('CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, owner TEXT, label TEXT, created INTEGER, seen INTEGER, expires INTEGER, revoked INTEGER DEFAULT 0)')
+  this.db.exec('CREATE INDEX IF NOT EXISTS sessions_owner ON sessions(owner)')
+  this.db.exec('CREATE INDEX IF NOT EXISTS sessions_expiry ON sessions(expires)')
+ }
+ async fetch(request){
+  const {op,id,owner,label,target,expires}=await request.json()
+  const sql=(q,...args)=>this.db.exec(q,...args)
+  const now=Date.now()
+  if(op==='prune'){
+   sql('DELETE FROM sessions WHERE expires<=?',now)
+   return reply({})
+  }
+  if(op==='register'){
+   sql('INSERT OR IGNORE INTO sessions(id,owner,label,created,seen,expires) VALUES(?,?,?,?,?,?)',
+       id,owner,label,now,now,expires)
+  }
+  const row=sql('SELECT * FROM sessions WHERE id=? AND expires>?',id,now).toArray()[0]
+  if(!row)return reply({},404)
+  if(row.revoked || (owner && row.owner!==owner))return reply({},401)
+  if(op==='logout'||op==='revoke'){
+   const victim=op==='logout'?id:target
+   if(typeof victim!=='string'||(op==='revoke'&&victim===id))return reply({},400)
+   sql('UPDATE sessions SET revoked=1 WHERE id=? AND owner=?',victim,row.owner)
+   if(op==='logout')return reply({})
+  }
+  if(op==='list'||op==='revoke'){
+   if(typeof label==='string' && label.trim())
+    sql('UPDATE sessions SET label=? WHERE id=?',label.trim().slice(0,70),id)
+   const sessions=sql('SELECT id,label,created,seen FROM sessions WHERE owner=? AND revoked=0 AND expires>? ORDER BY seen DESC',row.owner,now).toArray()
+   return reply({sessions:sessions.map(s=>({...s,current:s.id===id}))})
+  }
+  if(now-row.seen>60000)sql('UPDATE sessions SET seen=? WHERE id=?',now,id)
+  return reply({})
+ }
+}
+async function mark(value){
+ return encode(await crypto.subtle.digest('SHA-256',enc.encode(value)))
+}
+async function registry(env,data){
+ const index=env.SESSIONS.get(env.SESSIONS.idFromName('relay-sessions-v1'))
+ return index.fetch('https://internal/session',{method:'POST',body:JSON.stringify(data)})
+}
+
 async function session(request,env,url){
  let keyBytes
  try{keyBytes=decode(env.SESSION_KEY)}catch{}
@@ -33,7 +80,7 @@ async function session(request,env,url){
  if(request.method!==(['callback','android-start'].includes(action)?'GET':'POST'))return reply({},405)
  if(request.method==='POST'&&request.headers.get('Origin')!==url.origin)return reply({},403)
  const clearDrive=[cookie('',0,'-drive'),cookie('',0,'-pending')]
- if(action==='logout')return reply({},200,[cookie(),...clearDrive])
+ if(action==='logout'&&!env.SESSIONS)return reply({},200,[cookie(),...clearDrive])
  if(action==='drive-logout')return reply({},200,clearDrive)
  if(!configured)return reply({},503)
  const key=await crypto.subtle.importKey('raw',keyBytes,'AES-GCM',false,['encrypt','decrypt'])
@@ -101,9 +148,34 @@ async function session(request,env,url){
   return reply('https://accounts.google.com/o/oauth2/v2/auth?'+params,303,await seal({state},600,extra?'-pending':''))
  }
  const temporary=action==='storage-open'||action==='storage-chunk'
- const mobileSession=temporary&&request.headers.get('X-Relay-Session')
- const binding=temporary?'transfer:'+(mobileSession||primary):''
+ const managing=['sessions','revoke-session','logout'].includes(action)
+ const mobileSession=(temporary||managing)&&request.headers.get('X-Relay-Session')
  if(temporary&&(!enabled(env)||(!mobileSession&&!primary)))return reply({},403)
+ const nativeGrant=action==='android-token'?await request.json().catch(()=>({})):null
+ let sid,principal,needsRegistration=false
+ if(env.SESSIONS && (temporary||managing||nativeGrant||extra||action==='token')){
+  try{
+   const native=mobileSession||nativeGrant?.session
+   principal=native?await unpack(native,'session'):await open('')
+   if(!principal.refresh || (native && principal.role!=='primary' && !nativeGrant))throw Error()
+  }catch{
+   if(action==='logout')return reply({},200,[cookie(),...clearDrive])
+   return callback?reply(failure,303):reply({},401)
+  }
+  if(principal.role!=='storage'){
+   sid=await mark(JSON.stringify([principal.refresh,principal.until,principal.role||'web']))
+   const result=await registry(env,{op:action==='logout'?'logout':'check',id:sid})
+   if(action==='logout')return reply({},200,[cookie(),...clearDrive])
+   needsRegistration=result.status===404
+   if(!result.ok && !needsRegistration)return callback?reply(failure,303):reply({},401)
+   if(needsRegistration && (extra||action==='storage-chunk'))return reply({},401)
+   if(managing && !needsRegistration){
+    const body=await request.json().catch(()=>({}))
+    return registry(env,{op:action==='sessions'?'list':'revoke',id:sid,label:body.label,target:body.id})
+   }
+  }
+ }else if(managing)return reply({},503)
+ const binding=temporary?'transfer:'+(mobileSession||primary):''
  if(action==='storage-chunk'){
   let ticket
   try{ticket=await unpack(request.headers.get('X-Relay-Ticket'),binding)}catch{return reply({},401)}
@@ -116,13 +188,13 @@ async function session(request,env,url){
    saved=await unpack(mobileSession,'session')
    if(saved.role!=='primary')return reply({},403)
   }
-  else if(action==='android-token')saved=await unpack((await request.json()).session,'session')
+  else if(action==='android-token')saved=await unpack(nativeGrant.session,'session')
   else saved=await open(extra?(callback?'-pending':'-drive'):'')
  }catch{return callback?reply(failure,303):reply({},401)}
  const code=url.searchParams.get('code')
  if(callback){
   if(!saved.state||saved.state!==url.searchParams.get('state')||!code)return reply(failure,303)
- }else if(!['token','drive-token','android-token','storage-open'].includes(action)||!saved.refresh)return reply({},401)
+ }else if(!['token','drive-token','android-token','storage-open','sessions','revoke-session'].includes(action)||!saved.refresh)return reply({},401)
  const grant=callback?{grant_type:'authorization_code',code,redirect_uri}:{grant_type:'refresh_token',refresh_token:saved.refresh}
  const response=await fetch('https://oauth2.googleapis.com/token',{method:'POST',body:new URLSearchParams({...grant,client_id,client_secret:env.GOOGLE_CLIENT_SECRET})})
  const result=await response.json()
@@ -143,10 +215,28 @@ async function session(request,env,url){
   if(extra)return reply('/?drive=connected',303,[await seal({refresh:result.refresh_token},30*86400,'-drive'),cookie('',0,'-pending')])
   return reply('/',303,await seal({refresh:result.refresh_token},30*86400))
  }
+ if(needsRegistration){
+  const info=await fetch('https://www.googleapis.com/drive/v3/about?fields=user(permissionId)',{
+   redirect:'manual',headers:{Authorization:'Bearer '+result.access_token}
+  })
+  const identity=info.ok&&(await info.json()).user?.permissionId
+  if(!identity)return reply({},503)
+  const registered=await registry(env,{op:'register',id:sid,owner:await mark(identity),
+   label:principal.role==='primary'?'Android':'Web browser',expires:principal.until})
+  if(!registered.ok)return reply({},401)
+  if(managing){
+   const body=await request.json().catch(()=>({}))
+   return registry(env,{op:action==='sessions'?'list':'revoke',id:sid,label:body.label,target:body.id})
+  }
+ }
  if(action==='storage-open')return openStorage(env,result.access_token,await request.json(),data=>pack(data,binding,21600))
  return reply({token:result.access_token,seconds:result.expires_in})
 }
 export default {
+ async scheduled(_event,env){
+  if(env.SESSIONS)await registry(env,{op:'prune'})
+  await expireStorage(env)
+ },
  async fetch(request,env){
   const url=new URL(request.url)
   if(url.pathname==='/auth/storage-callback')return storageCallback(request,url)

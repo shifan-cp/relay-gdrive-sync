@@ -4,6 +4,20 @@ import java.io.*;
 import java.util.function.*;
 
 final class Transfer {
+    static final class Rate {
+        long start,base,last,rate;
+        Rate(long now){start=now;}
+        long update(long bytes,long now){
+            if(bytes<last){base=bytes;start=now;rate=0;}
+            last=bytes;
+            long elapsed=now-start;
+            if(bytes>base && elapsed>0){
+                rate=(bytes-base)*1000/elapsed;
+                if(elapsed>=1500){start=now;base=bytes;}
+            }
+            return rate;
+        }
+    }
     static boolean validName(String s) {
         return s!=null && !s.isEmpty() && s.length()<=255 && !s.endsWith(".") && !s.endsWith(" ") &&
             !s.matches("(?s).*[<>:\"/\\\\|?*\\x00-\\x1f].*") &&

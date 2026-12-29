@@ -27,6 +27,28 @@ final class Relay {
     Relay(Context context) { prefs = context.getSharedPreferences("accounts",0); }
     String get(String key) { return prefs.getString(key,""); }
     void logout() { prefs.edit().clear().apply(); }
+    void signOut(){
+        String raw;
+        try{raw=session("primary");}catch(Exception e){logout();return;}
+        logout();
+        new Thread(()->{try{profileRequest("logout",raw,null);}catch(Exception ignored){}}).start();
+    }
+    JSONArray sessions(String target) throws Exception {
+        JSONObject data=new JSONObject().put("label","Android · "+get("sender").substring(0,6));
+        if(target!=null)data.put("id",target);
+        return profileRequest(target==null?"sessions":"revoke-session",session("primary"),data).getJSONArray("sessions");
+    }
+    private static JSONObject profileRequest(String action,String raw,JSONObject data) throws Exception {
+        HttpURLConnection c=connect(HOST+"/auth/"+action,null);
+        try{
+            c.setRequestMethod("POST");
+            c.setRequestProperty("X-Relay-Session",raw);
+            c.setRequestProperty("Content-Type","application/json");
+            byte[] body=(data==null?"{}":data.toString()).getBytes(UTF_8);
+            write(c,body,0,body.length);
+            return read(c);
+        }finally{c.disconnect();}
+    }
     static class Problem extends IOException {
         Problem(String message) { super(message); }
     }
@@ -101,6 +123,7 @@ final class Relay {
     }
     private static JSONObject read(HttpURLConnection c) throws Exception {
         int status=c.getResponseCode();
+        if (status==410) throw new Problem("Temporary copy expired after 3 days. Send the file again.");
         if (status==401) throw new Problem("Sign in again to renew Google access.");
         if (status<200 || status>=300) throw new Problem("Request failed ("+status+"). Check Drive permissions and storage.");
         ByteArrayOutputStream data=new ByteArrayOutputStream();
@@ -129,6 +152,7 @@ final class Relay {
     private static String grant(String session) throws Exception {
         return post("android-token",new JSONObject().put("session",session)).getString("token");
     }
+    long transferTotal;
     String inbox="";
     final List<JSONObject> history=new ArrayList<>();
     final List<JSONObject> incoming=new ArrayList<>();
@@ -161,7 +185,7 @@ final class Relay {
         String next="";
         Map<String,String> found=new LinkedHashMap<>();
         do {
-            JSONObject page=json(API+"files?spaces=appDataFolder&orderBy=createdTime%20desc&fields=nextPageToken,files(name,description,appProperties)&q="+
+            JSONObject page=json(API+"files?spaces=appDataFolder&orderBy=createdTime%20desc&fields=nextPageToken,files(name,createdTime,description,appProperties)&q="+
                 Uri.encode(query)+"&pageToken="+Uri.encode(next),token,null);
             JSONArray rows=page.getJSONArray("files");
             for (int i=0;i<rows.length();i++) {
@@ -174,6 +198,17 @@ final class Relay {
             }
             next=page.optString("nextPageToken");
         } while(!next.isEmpty());
+        Set<String> expiredBatches=new HashSet<>();
+        Iterator<Map.Entry<String,JSONObject>> cursor=files.entrySet().iterator();
+        while(cursor.hasNext()){
+            Map.Entry<String,JSONObject> item=cursor.next();
+            JSONObject row=item.getValue(),p=row.getJSONObject("appProperties");
+            if("yes".equals(p.optString("temporary")) && !delivered.contains(item.getKey()) &&
+                row.has("createdTime") && java.time.Instant.parse(row.getString("createdTime")).plusSeconds(72*3600).toEpochMilli()<=System.currentTimeMillis()){
+                expiredBatches.add(p.optString("batch"));
+                cursor.remove();
+            }
+        }
         history.clear(); history.addAll(files.values());
         incoming.clear();
         for(Map.Entry<String,JSONObject> entry:files.entrySet()){
@@ -193,6 +228,7 @@ final class Relay {
             if (!delivered.contains(entry.getKey())) remaining.put(batch,remaining.getOrDefault(batch,0)+1);
         }
         StringBuilder summary=new StringBuilder();
+        if(!expiredBatches.isEmpty())summary.append(expiredBatches.size()+" expired transfers. Send again if needed.");
         for (boolean waiting:new boolean[]{true,false}) {
             int recent=0;
             for (String batch:entries.keySet()) {
@@ -277,14 +313,14 @@ final class Relay {
         }
         long total=0,done=0;
         for(Entry e:files.values())total+=e.size;
-        final long bytes=total;
+        transferTotal=total;
         for(Map.Entry<String,Entry> item:files.entrySet()){
             check(stop);
             Entry e=item.getValue();
             final long offset=done;
             Intent one=new Intent(job).setData(e.uri).putExtra("filename",item.getKey()).putExtra("size",e.size)
                 .putExtra("part",UUID.randomUUID().toString()).putExtra("total",files.size());
-            sendOne(ctx,one,stop,n->progress.accept((long)(100.0*(offset+n)/bytes)));
+            sendOne(ctx,one,stop,n->progress.accept(offset+n));
             done+=e.size;
         }
         return files.size()+" files sent. ID "+job.getStringExtra("batch");
@@ -328,7 +364,7 @@ final class Relay {
                 if(c.getResponseCode()!=206)throw new Problem("Download unavailable ("+c.getResponseCode()+"). Refresh and retry.");
                 final long offset=start;
                 try(InputStream in=c.getInputStream()){
-                    Transfer.copy(in,out,end-start,stop,n->progress.accept((offset+n)*100/size));
+                    Transfer.copy(in,out,end-start,stop,n->progress.accept(offset+n));
                 }
             }finally{c.disconnect();}
         }
@@ -339,7 +375,10 @@ final class Relay {
         String session=session("primary");
         ContentResolver cr=ctx.getContentResolver();
         Uri tree=job.getData(), root=doc(tree,DocumentsContract.getTreeDocumentId(tree));
-        int saved=0,unclean=0;
+        int saved=0;
+        long downloaded=0;
+        transferTotal=0;
+        for(JSONObject row:incoming)transferTotal+=row.getJSONObject("appProperties").getLong("bytes");
         for(JSONObject row:incoming){
             check(stop);
             JSONObject p=row.getJSONObject("appProperties");
@@ -361,7 +400,7 @@ final class Relay {
                     if(parent==null)throw new Problem("Could not create folder.");
                     continue;
                 }
-                if(existing!=null && !existing.directory && sha.equals(digest(cr,existing.uri,stop))){verified=true;break;}
+                if(existing!=null && !existing.directory && sha.equals(digest(cr,existing.uri,stop))){verified=true;transferTotal-=size;break;}
                 if(existing!=null){
                     int dot=name.lastIndexOf('.');
                     if(dot<1)dot=name.length();
@@ -371,7 +410,9 @@ final class Relay {
                 if(output==null)throw new Problem("Cannot create file in selected folder.");
                 try(OutputStream out=cr.openOutputStream(output,"w")){
                     if(out==null)throw new IOException();
-                    fetchFile(session,id,temp,size,out,stop,progress);
+                    final long before=downloaded;
+                    fetchFile(session,id,temp,size,out,stop,n->progress.accept(before+n));
+                    downloaded+=size;
                 }
                 verified=sha.equals(digest(cr,output,stop));
             }
@@ -380,12 +421,10 @@ final class Relay {
             JSONObject receipt=new JSONObject().put("protocol",PROTOCOL).put("kind","receipt").put("parcel",id);
             for(String key:new String[]{"sender","target","digest","part","batch","total","stage"})
                 if(p.has(key))receipt.put(key,p.getString(key));
-            String proof=notice(grant(session),row.getString("name"),row.optString("description"),receipt);
+            notice(grant(session),row.getString("name"),row.optString("description"),receipt);
             saved++;
-            if(temp)try{storage(session,new JSONObject().put("operation","cleanup").put("id",id).put("receipt",proof));}
-            catch(Exception failure){unclean++;}
         }
-        return saved+" files verified and saved."+(unclean>0?" Temporary cleanup pending for "+unclean+".":"");
+        return saved+" files verified and saved.";
     }
 
     private static final int CHUNK=4*1024*1024;
@@ -514,6 +553,7 @@ final class Relay {
         }
     }
     String send(Context context, Intent intent, BooleanSupplier stop, LongConsumer progress) throws Exception {
+        transferTotal=intent.getLongExtra("size",-1);
         if(intent.getBooleanExtra("tree",false))return sendTree(context,intent,stop,progress);
         return sendOne(context,intent,stop,progress);
     }

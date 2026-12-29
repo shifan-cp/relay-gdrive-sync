@@ -1,4 +1,4 @@
-const cacheName = 'relay-shell-v26'
+const cacheName = 'relay-shell-v27'
 self.onactivate = (e) =>
   e.waitUntil(
     caches

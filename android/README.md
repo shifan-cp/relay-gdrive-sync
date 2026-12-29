@@ -1,10 +1,10 @@
 # Relay for Android
 
-Download **Relay-0.4.0.apk** from [GitHub Releases](https://github.com/shifan-cp/relay-gdrive-sync/releases/tag/v0.4.0) without signing into GitHub. Check the SHA-256 and install over your previous version on Android 8.0 or newer.
+Download **Relay-0.4.1.apk** from [GitHub Releases](https://github.com/shifan-cp/relay-gdrive-sync/releases/tag/v0.4.1) without signing into GitHub. Check the SHA-256 and install over your previous version on Android 8.0 or newer.
 
 ## Receive files and folders
 
-Sign in, then tap **Refresh receivers & inbox**. Select the displayed Android device on PC. After sending, tap **Receive from PC** and choose a private parent folder. All pending files for this phone download together. Relay verifies each saved file before confirming delivery. Only temporary copies are eligible for cleanup.
+Sign in, then tap **Refresh receivers & inbox**. Select the displayed Android device on PC. After sending, tap **Receive from PC** and choose a private parent folder. All pending files for this phone download together. Relay verifies each saved file before confirming delivery. Temporary files stay for 72 hours after upload, then Relay moves them to Drive trash. Watch the transfer panel or notification for transfer speed.
 
 ## Exchange folder updates
 

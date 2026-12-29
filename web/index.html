@@ -83,13 +83,12 @@
         <h1>Sync overview</h1>
         <article class="panel">
           <h2>Transfer inbox</h2>
-          <small id="cleanupStatus" role="status"></small>
           <div id="waitingQueue" aria-live="polite"></div>
           <small>Sign in with the same primary email on both devices. Only the sender needs the storage Drive.</small>
           <p id="receiveHelp">Save a device name in Profile, then select it on your phone.</p>
           <button class="primary" id="checkIncoming">Check incoming files</button>
           <details><summary>Automatic downloads</summary>
-            <p>Save incoming transfers while Relay is open. Choose a separate folder. Verified Relay temporary copies move to Drive trash.</p>
+            <p>Save incoming transfers while Relay is open. Choose a separate folder. Temporary copies remain for 72 hours after upload.</p>
             <button id="autoFolder">Choose automatic download folder</button>
             <button id="disableAuto" hidden>Stop automatic downloads</button>
             <small id="autoStatus"></small>
@@ -136,6 +135,13 @@
             /></label>
             <button class="primary" id="registerDevice">Save profile</button
             ><small id="profileResult" role="status"></small>
+          </section>
+          <section class="panel">
+            <h2>Signed-in sessions</h2>
+            <small>Manage Relay access for the Google account above. Removing a session stops renewals and temporary transfers. Already issued Drive access can last until it expires.</small>
+            <div id="sessionRows" aria-live="polite"></div>
+            <button id="refreshSessions">Refresh sessions</button>
+            <button id="restartSession">Sign in again</button>
           </section>
           <section class="panel">
             <h2>Connection check</h2>
@@ -193,7 +199,7 @@
                     <option value="personal">My own Google Drive</option>
                     <option value="temporary">Relay temporary storage</option>
                   </select>
-                  <small id="temporaryInfo" hidden>Relay’s operator can access the stored bytes. After a verified download, Relay moves the temporary copy to trash. Keep your originals.</small>
+                  <small id="temporaryInfo" hidden>Relay’s operator can access the stored bytes. Relay moves temporary files to Drive trash after 72 hours, even if downloaded. Keep your originals.</small>
                 </label>
                 <div class="locationBox" id="storageChoice">
                   <div id="accountPicker">

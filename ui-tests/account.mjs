@@ -10,9 +10,15 @@ window.showDirectoryPicker=globalThis.showDirectoryPicker=async()=>({name:'Photo
 window.HTMLElement.prototype.scrollIntoView=()=>{}
 globalThis.setInterval=()=>{}
 const devices=[{name:'Phone',id:'device-1',appProperties:{device:'other',kind:'inbox'}}],folders=[]
+let sessions=[{id:'self',label:'PC',current:true,created:1,seen:2},{id:'peer',label:'Android',current:false,created:3,seen:4}]
 globalThis.fetch=async(input,opts={})=>{
  const url=new URL(input,location.href)
  if(url.pathname==='/auth/drive-token')return new Response(null,{status:401});if(url.pathname==='/auth/config')return Response.json({configured:true})
+ if(url.pathname==='/auth/revoke-session'){
+  assert.equal(JSON.parse(opts.body).id,'peer')
+  sessions=sessions.slice(0,1)
+ }
+ if(['/auth/sessions','/auth/revoke-session'].includes(url.pathname))return Response.json({sessions})
  if(url.pathname==='/auth/token')return Response.json({token:'fake',seconds:3600})
  if(url.pathname.endsWith('about'))return Response.json({user:{permissionId:'self',emailAddress:'sample@example.test'}})
  if(opts.method==='POST'&&url.searchParams.has('uploadType')){
@@ -40,6 +46,13 @@ modal.showModal=()=>modal.open=true
 modal.close=value=>{modal.open=false;modal.returnValue=value||'';modal.onclose()}
 await wait()
 assert.equal($('workspace').hidden,false)
+assert.match($('sessionRows').textContent,/This session/)
+assert.equal($('sessionRows').querySelectorAll('button').length,1)
+window.confirm=()=>true
+$('sessionRows').querySelector('button').click()
+await wait()
+assert.equal($('sessionRows').querySelectorAll('button').length,0)
+assert.equal(sessions.length,1)
 const tab=name=>document.querySelector('[data-page="'+name+'"]').click()
 tab('devices')
 const original=globalThis.fetch
@@ -379,7 +392,7 @@ const mobileRows=[pointer]
 const reads=[]
 let mobileSaved,dialogs=0,canRead=false
 const incoming=transfers({api:'https://www.googleapis.com/drive/v3/files',
- pickFolder:async()=>autoRoot,
+ pickFolder:async()=>selectedRoot,
  request:async(url,opts={})=>{
   if(url.includes('alt=media')){reads.push('primary');return file}
   if(url.includes('/blocked?'))return {capabilities:{canDownload:canRead}}
@@ -456,6 +469,7 @@ const autoRoot={
   return {getFile:async()=>mobileSaved,createWritable:async()=>({write:async b=>{mobileSaved=b},close:async()=>{}})}
  }
 }
+let selectedRoot=autoRoot
 const prompts=dialogs
 $('autoFolder').click()
 await wait()
@@ -467,3 +481,25 @@ $('disableAuto').click()
 await wait()
 assert.equal($('disableAuto').hidden,true)
 console.log('Automatic delivery verified a pending batch without another prompt and could be disabled')
+
+let denials=0
+selectedRoot={name:'Revoked',queryPermission:async()=> 'granted',async getDirectoryHandle(){
+ denials++
+ throw new DOMException('Access denied','NotAllowedError')
+}}
+for(const part of ['a','b']){
+ mobileRows.push({...pointer,name:'My Pics Edited/'+part+'.jpg',id:'failed-'+part,
+  appProperties:{...pointer.appProperties,batch:'photos',part,total:'2',fileId:'photo-'+part}})
+}
+$('autoFolder').click()
+await wait()
+assert.equal(denials,1)
+assert.match($('deliveryStatus').textContent,/Folder access lost/)
+assert.equal($('waitingQueue').querySelector('button').textContent,'Choose another folder')
+selectedRoot={...autoRoot,getDirectoryHandle:async name=>{assert.equal(name,'My Pics Edited');return autoRoot}}
+$('waitingQueue').querySelector('button').click()
+await wait()
+assert.equal($('waitingQueue').children.length,0,$('deliveryStatus').textContent)
+assert.equal(mobileRows.filter(r=>r.appProperties.kind==='receipt' && r.appProperties.batch==='photos').length,2)
+assert.match($('downloads').textContent,/B\/s/)
+console.log('Permission failure paused the folder once, then restored both queued downloads with speed and receipts')

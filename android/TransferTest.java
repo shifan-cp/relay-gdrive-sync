@@ -12,6 +12,9 @@ public final class TransferTest {
         for(String bad:new String[]{"..",".","a/b","a\\b","con.txt","a.","a ","","a:b","nul"})
             if(Transfer.validName(bad))throw new AssertionError(bad);
         if(!Transfer.validName("Pictures 2026"))throw new AssertionError();
+        Transfer.Rate meter=new Transfer.Rate(1000);
+        if(meter.update(4096,3000)!=2048 || meter.update(8192,4000)!=4096 ||
+            meter.update(0,5000)!=0)throw new AssertionError("Invalid byte rate");
         byte[] data = new byte[1048577];
         new Random(42).nextBytes(data);
         for (long size : new long[]{-1, data.length, 0}) {

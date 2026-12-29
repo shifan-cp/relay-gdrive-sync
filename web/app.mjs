@@ -1,5 +1,5 @@
 import { transfers, deliver } from './transfer.mjs'
-import { fileDigest, driveDownload, limit } from './queue.mjs'
+import { byteRate, fileDigest, driveDownload, limit } from './queue.mjs'
 import { api, folder, json, driveRequest, driveFilesApi, pickerFields } from './drive.mjs'
 import { mobileFolders } from './mobile.mjs'
 import { canCreateIn, newDriveFolder } from './folders.mjs'
@@ -7,6 +7,12 @@ import { parallel, independent, separateInbox } from './jobs.mjs'
 import { plan, bridgeSettings } from './plan.mjs'
 const $ = (id) => document.getElementById(id),
   say = (s) => ($('status').textContent = s)
+// Allow the Windows launcher to find this app window without touching browser tabs.
+if (/^#Relay-[a-f0-9]{32}$/.test(location.hash)) {
+  const originalTitle = document.title
+  document.title = location.hash.slice(1)
+  setTimeout(() => { document.title = originalTitle }, 3500)
+}
 let account,
   token,
   phone,
@@ -102,6 +108,7 @@ async function showWorkspace() {
   $('welcome').hidden = true
   $('workspace').hidden = false
   await initDelivery(account.permissionId, account)
+  if(persistent)showSessions()
   $('connectDrive').hidden = !persistent
   if (persistent) await attachDrive(false)
   $('manageLocal').hidden = !(await localFolders.legacyRoot().catch(() => null))
@@ -437,6 +444,7 @@ $('downloadFiles').onclick = () =>
         failed = []
       const signal = new AbortController().signal
       for (const [index, f] of driveFiles.entries()) {
+        const rate = byteRate()
         const label = index + 1 + ' / ' + driveFiles.length + ' · ' + f.name
         progress.textContent = label
         try {
@@ -462,7 +470,7 @@ $('downloadFiles').onclick = () =>
                 api + '/' + f.id + '?alt=media',
                 f.client?.request || request,
                 (bytes) => {
-                  progress.textContent = label + ' - ' + Math.round((bytes * 100) / Number(f.size)) + '%'
+                  progress.textContent = label + ' - ' + Math.round((bytes * 100) / Number(f.size)) + '% · ↓ ' + rate(bytes)
                 },
                 signal
               )
@@ -684,7 +692,52 @@ const describe = (j) =>
       j.phone.name
     : localName() + ' / ' + j.phone.name + ' ' + directions[j.mode] + ' ' + j.path
 $('profileLink').onclick = () => page('devices')
+let sessionView=0
+async function showSessions(id) {
+  const seq=++sessionView
+  const rows=$('sessionRows')
+  const me=initDelivery.identity()
+  rows.textContent='Checking sessions…'
+  if(!persistent || !me) {
+    rows.textContent='Sign in to hosted Relay to manage sessions.'
+    return
+  }
+  try {
+    const response=await fetch('/auth/'+(id?'revoke-session':'sessions'),{
+      method:'POST',cache:'no-store',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({id,label:(me.name || 'Browser')+' · '+me.id.slice(0,6)})
+    })
+    if(seq!==sessionView)return
+    if(response.status===401){
+      rows.textContent='Session ended. Sign in again to start a new session.'
+      return
+    }
+    if(!response.ok)throw Error()
+    const data=await response.json()
+    if(seq!==sessionView)return
+    rows.replaceChildren(...data.sessions.map(s=>{
+      const card=document.createElement('article')
+      const heading=document.createElement('strong')
+      heading.textContent=s.label+(s.current?' · This session':'')
+      const seen=document.createElement('small')
+      seen.textContent='Signed in '+new Date(s.created).toLocaleString()+' · Last active '+new Date(s.seen).toLocaleString()
+      card.append(heading,seen)
+      if(!s.current){
+        const remove=document.createElement('button')
+        remove.textContent='Remove session'
+        remove.onclick=()=>{
+          if(window.confirm('Sign out '+s.label+' from Relay? That device will need to sign in again.'))showSessions(s.id)
+        }
+        card.append(remove)
+      }
+      return card
+    }))
+  }catch{if(seq===sessionView)rows.textContent='Sessions unavailable. Refresh to try again.'}
+}
+$('refreshSessions').onclick=()=>showSessions()
+$('restartSession').onclick=()=>$('login').click()
 function page(name) {
+  if(name==='devices')showSessions()
   if (name === 'home' || name === 'activity') dashboard()
   for (const button of document.querySelectorAll('[data-page]')) {
     const current = button.dataset.page === name
