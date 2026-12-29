@@ -78,6 +78,8 @@ public class DeviceTest extends Instrumentation {
         }
         public InputStream getInputStream(){return new ByteArrayInputStream(response.getBytes(UTF_8));}
         public int getResponseCode() throws IOException {
+            // Reading status and then parsing the body uses the same HTTP response.
+            if (response!=null) return 200;
             try {
                 String path=url.getPath(), auth=getRequestProperty("Authorization");
                 String role="Bearer primary".equals(auth)?"primary":"storage";
