@@ -288,7 +288,7 @@ globalThis.fetch=async(input,opts={})=>{
  if(u.pathname.endsWith('/files')&&auth==='Bearer second')return Response.json({files:[]})
  return baseFetch(input,opts)
 }
-const file=new File(['sample'],'note.txt')
+const file=new File(['sample'],'note.txt',{type:'text/plain',lastModified:1692429039889})
 Object.defineProperty($('sendFiles'),'files',{value:[file]})
 window.channel.onmessage({data:'connected'})
 await wait()
@@ -320,6 +320,13 @@ assert.equal(stages.length,1)
 assert.equal(stages[0].props.appProperties.relayOwner,'self')
 assert.equal(stages[0].auth,'Bearer second')
 assert.equal(uploads.length,2)
+for(const {meta} of uploads){
+ assert.equal(meta.name,file.name)
+ assert.equal(meta.modifiedTime,new Date(file.lastModified).toISOString())
+ assert.equal(meta.mimeType,file.type)
+}
+assert.equal(notices[0].meta.appProperties.sourceMtime,String(file.lastModified))
+assert.equal(notices[0].meta.appProperties.sourceMime,file.type)
 assert.deepEqual(uploads.map(u=>u.auth),['Bearer second','Bearer second'])
 assert.deepEqual(uploads.map(u=>u.meta.parents[0]),['temporary','root'])
 assert.equal(uploads[0].meta.appProperties.target,undefined)

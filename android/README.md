@@ -1,6 +1,6 @@
 # Relay for Android
 
-Download **Relay-0.4.1.apk** from [GitHub Releases](https://github.com/shifan-cp/relay-gdrive-sync/releases/tag/v0.4.1) without signing into GitHub. Check the SHA-256 and install over your previous version on Android 8.0 or newer.
+Download **Relay-0.4.2.apk** from [GitHub Releases](https://github.com/shifan-cp/relay-gdrive-sync/releases/tag/v0.4.2) without signing into GitHub. Check the SHA-256 and install over your previous version on Android 8.0 or newer.
 
 ## Receive files and folders
 

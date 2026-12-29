@@ -78,6 +78,7 @@ public class DeviceTest extends Instrumentation {
             JSONObject notice=new JSONObject(receipt);
             require(notice.getString("description").equals("Weekend notes"));
             require(notice.getJSONObject("appProperties").getString("temporary").equals("yes"));
+            require(notice.getJSONObject("appProperties").getLong("sourceMtime")==file.lastModified());
             ByteArrayOutputStream received=new ByteArrayOutputStream();
             relay.fetchFile("primary","remote",true,data.length,received,()->false,n->require(n<=data.length));
             require(Arrays.equals(received.toByteArray(),data));
@@ -124,6 +125,11 @@ public class DeviceTest extends Instrumentation {
                 } else if(path.endsWith("storage-open")) {
                     require(getRequestProperty("X-Relay-Session").equals("primary"));
                     require(!body.toString("UTF-8").contains("Weekend notes"));
+                    JSONObject details=new JSONObject(body.toString("UTF-8"));
+                    if("write".equals(details.optString("operation"))){
+                        require("report.bin".equals(details.getString("name")));
+                        require(details.has("mimeType"));
+                    }
                     offset=0;
                     response="{\"ticket\":\"test-ticket\"}";
                 } else if(path.startsWith("/upload/") || path.endsWith("storage-chunk")) {

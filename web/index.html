@@ -199,7 +199,7 @@
                     <option value="personal">My own Google Drive</option>
                     <option value="temporary">Relay temporary storage</option>
                   </select>
-                  <small id="temporaryInfo" hidden>Relay’s operator can access the stored bytes. Relay moves temporary files to Drive trash after 72 hours, even if downloaded. Keep your originals.</small>
+                  <small id="temporaryInfo" hidden>Relay’s operator can see filenames, file metadata and contents. Relay moves temporary files to Drive trash after 72 hours, even if downloaded. Keep your originals.</small>
                 </label>
                 <div class="locationBox" id="storageChoice">
                   <div id="accountPicker">
@@ -360,6 +360,8 @@
           <summary>Downloads <span id="downloadCount"></span></summary>
           <div id="driveProgress" role="status"></div>
           <div id="downloads"></div>
+          <button id="metadataExport" hidden>Export file metadata</button>
+          <small>For original modification dates on Windows, export metadata after download and use Restore file dates in Relay Setup.</small>
         </details>
         <details>
           <summary>Delivery history</summary>

@@ -143,7 +143,14 @@ async function startStorage(env, grant, params, seal) {
     if(expires<=Date.now())return fail(410)
     return ok({ticket:await seal({id:params.id,size:Number(file.size),expires})})
   }
-  const {size,batch,part}=params
+  const {size,batch,part,name,mimeType,mtime}=params
+  // Only the basename belongs in operator storage. The private notice keeps the relative path.
+  if(name!==undefined && (typeof name!=='string'||!name||name==='.'||name==='..'||
+     name.length>255||/[\/\\\x00-\x1f]/.test(name)))return fail(400)
+  const type=typeof mimeType==='string' && /^[a-z0-9.+_-]+\/[a-z0-9.+_-]+$/i.test(mimeType) &&
+    mimeType.length<=100 && !/^application\/vnd\.google-apps\./i.test(mimeType)?mimeType:'application/octet-stream'
+  const dates=Number.isSafeInteger(mtime)&&mtime>0&&mtime<253402300800000
+    ? {modifiedTime:new Date(mtime).toISOString()} : {}
   if(params.operation!=='write'||!Number.isSafeInteger(size)||size<1||size>maxBytes||
      !uuid.test(batch)||!uuid.test(part))return fail(400)
   const existing=await list(token,"appProperties has { key='owner' and value='"+owner+"' } and appProperties has { key='kind' and value='"+storeKind+"' }",'id,size,appProperties,sha256Checksum')
@@ -153,8 +160,8 @@ async function startStorage(env, grant, params, seal) {
   const parent=await folder(token,owner,batch)
   if(!parent)throw Error()
   const response=await drive('https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id,size,sha256Checksum',token,{
-    method:'POST',headers:{'Content-Type':'application/json','X-Upload-Content-Length':String(size),'X-Upload-Content-Type':'application/octet-stream'},
-    body:JSON.stringify({name:batch+'-'+part,parents:[parent],appProperties:{kind:storeKind,owner,batch,part}})
+    method:'POST',headers:{'Content-Type':'application/json','X-Upload-Content-Length':String(size),'X-Upload-Content-Type':type},
+    body:JSON.stringify({name:name??batch+'-'+part,mimeType:type,...dates,parents:[parent],appProperties:{kind:storeKind,owner,batch,part}})
   })
   const location=response.headers.get('location')
   if(!response.ok){
@@ -164,7 +171,7 @@ async function startStorage(env, grant, params, seal) {
     return fail(503,'create')
   }
   if(!location?.startsWith('https://www.googleapis.com/upload/drive/'))return fail(503,'location')
-  return ok({ticket:await seal({location,size})})
+  return ok({ticket:await seal({location,size,type})})
 }
 
 export async function storageChunk(env, request, ticket) {
@@ -186,7 +193,7 @@ export async function storageChunk(env, request, ticket) {
      (request.body && !request.headers.has('Content-Length')) || Number(request.headers.get('Content-Length'))!==length)return fail(400)
   const result=await drive(ticket.location,await storageToken(env),{
     method:'PUT',body:length?request.body:new Uint8Array(),
-    headers:{'Content-Range':range,'Content-Type':'application/octet-stream'}
+    headers:{'Content-Range':range,'Content-Type':ticket.type||'application/octet-stream'}
   })
   if(result.status===308) {
     const saved=result.headers.get('Range')

@@ -1,12 +1,16 @@
 using System;
 using System.IO;
+using System.Runtime.Serialization;
+using System.Runtime.Serialization.Json;
+using System.Security.Cryptography;
+using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using System.Diagnostics;
 using System.Drawing;
 using System.Windows.Forms;
 using System.Reflection;
 [assembly: AssemblyTitle("Relay for Windows")]
-[assembly: AssemblyVersion("0.4.1.0")]
+[assembly: AssemblyVersion("0.4.2.0")]
 [assembly: AssemblyProduct("Relay")]
 
 internal static class Setup {
@@ -15,7 +19,7 @@ internal static class Setup {
     const string Label="Relay - File transfers.lnk";
     static readonly string Menu=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs),Label);
     static readonly string Login=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Startup),Label);
-    static readonly string Launcher=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Programs","Relay","Relay-0.4.1.exe");
+    static readonly string Launcher=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Programs","Relay","Relay-0.4.2.exe");
     [StructLayout(LayoutKind.Sequential)] struct Rect {public int Left,Top,Right,Bottom;}
     [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern IntPtr FindWindow(string cls,string title);
     [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h,out Rect rect);
@@ -84,13 +88,68 @@ internal static class Setup {
         link.Description="Relay file transfers";
         link.Save();
     }
+    [DataContract] sealed class Record {
+        [DataMember] public string path {get;set;}
+        [DataMember] public string sha256 {get;set;}
+        [DataMember] public long mtime {get;set;}
+        [DataMember] public long bytes {get;set;}
+    }
+    static bool Restore(string root,Record r) {
+        if(r==null || String.IsNullOrEmpty(r.path) || r.mtime<=0 || r.mtime>=253402300800000L ||
+            r.sha256==null || r.sha256.Length!=64)return false;
+        string file=root;
+        foreach(string part in r.path.Split('/')){
+            if(part.Length==0 || part.EndsWith(".") || part.EndsWith(" ") ||
+                part.IndexOfAny(Path.GetInvalidFileNameChars())>=0)return false;
+            file=Path.Combine(file,part);
+            if((File.GetAttributes(file)&FileAttributes.ReparsePoint)!=0)return false;
+        }
+        using(var input=new FileStream(file,FileMode.Open,FileAccess.Read,FileShare.ReadWrite))
+        using(var hash=SHA256.Create()){
+            if(input.Length!=r.bytes)return false;
+            string actual=BitConverter.ToString(hash.ComputeHash(input)).Replace("-","");
+            if(!String.Equals(actual,r.sha256,StringComparison.OrdinalIgnoreCase))return false;
+            File.SetLastWriteTimeUtc(file,new DateTime(1970,1,1,0,0,0,DateTimeKind.Utc).AddMilliseconds(r.mtime));
+            return true;
+        }
+    }
+    static int RestoreAll(string manifest,string root) {
+        var serializer=new DataContractJsonSerializer(typeof(Record[]));
+        Record[] records;
+        using(var input=File.OpenRead(manifest))records=(Record[])serializer.ReadObject(input);
+        var seen=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach(var record in records){
+            if(record==null||seen.Contains(record.path))continue;
+            try { if(Restore(root,record))seen.Add(record.path); }
+            catch(IOException){}
+            catch(UnauthorizedAccessException){}
+            catch(ArgumentException){}
+            catch(NotSupportedException){}
+        }
+        return seen.Count;
+    }
+    static async void ChooseDates(Form form) {
+        using(var picker=new OpenFileDialog {Title="Select the metadata export from Relay Activity",Filter="Relay metadata|*.json"})
+        using(var dir=new FolderBrowserDialog {Description="Select the original download folder"}){
+            if(picker.ShowDialog(form)!=DialogResult.OK || dir.ShowDialog(form)!=DialogResult.OK)return;
+            if(MessageBox.Show(form,"Restore modification dates for matching files under "+dir.SelectedPath+"? File contents will stay unchanged.",
+                "Relay",MessageBoxButtons.OKCancel)!=DialogResult.OK)return;
+            string file=picker.FileName,root=dir.SelectedPath;
+            form.Enabled=false;
+            try{
+                int changed=await System.Threading.Tasks.Task.Run(()=>RestoreAll(file,root));
+                MessageBox.Show(changed+" dates restored. Unavailable dates and unmatched files were skipped.","Relay");
+            }catch(Exception){MessageBox.Show("Could not read the metadata export. Check the file and try again.","Relay");}
+            finally{form.Enabled=true;}
+        }
+    }
     [STAThread] static int Main(string[] args){
         if(args.Length==1 && args[0]=="--launch")return Launch();
         if(args.Length==1 && args[0]=="--check")
             return File.Exists(Browser()) && Minimum(new Size(100,100),new Size(1920,1080))==new Size(480,560)
                 && Minimum(new Size(700,500),new Size(800,520))==new Size(700,520) ? 0 : 1;
         Application.EnableVisualStyles();
-        var form=new Form { Text="Relay for Windows",ClientSize=new Size(500,345),
+        var form=new Form { Text="Relay for Windows",ClientSize=new Size(500,405),
             StartPosition=FormStartPosition.CenterScreen,FormBorderStyle=FormBorderStyle.FixedDialog,
             MaximizeBox=false,BackColor=Color.FromArgb(16,47,50),ForeColor=Color.White,
             Font=new Font("Segoe UI",10),AutoScaleMode=AutoScaleMode.Dpi };
@@ -121,6 +180,9 @@ internal static class Setup {
             };
             form.Controls.Add(b);
         }
+        var dates=new Button {Text="Restore file dates",Left=32,Top=332,Width=431,Height=44,FlatStyle=FlatStyle.Flat};
+        dates.Click+=delegate{ChooseDates(form);};
+        form.Controls.Add(dates);
         Application.Run(form);
         return 0;
     }

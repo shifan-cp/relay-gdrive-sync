@@ -1,11 +1,19 @@
 import assert from 'node:assert/strict'
-import { deliver, confirmedDelivery, folderHistory } from '../web/transfer.mjs'
+import { deliver, confirmedDelivery, downloadMetadata, folderHistory } from '../web/transfer.mjs'
 import { createHash } from 'node:crypto'
 const digest = (x) => createHash('sha256').update(x).digest('hex')
 const history=folderHistory([
   ['phone','pc','one'],['pc','phone','two'],['other','pc','unrelated']
 ].map(([sender,target,digest])=>({name:'Photos/a.jpg',appProperties:{sender,target,digest,kind:'mobile',sync:'yes'}})), 'phone','pc')
 assert.deepEqual([...history.get('Photos/a.jpg')],['one','two'])
+const received={name:'My Pics Edited/1692429039889 (1).jpg',appProperties:{
+ kind:'receipt',target:'pc',parcel:'id',batch:'batch',sourceMtime:'1692429039889',sourceMime:'image/jpeg',digest:digest('photo'),bytes:'5'}}
+const [meta]=downloadMetadata([received],'pc')
+assert.equal(meta.originalName,'1692429039889 (1).jpg')
+assert.equal(meta.path,received.name)
+assert.equal(meta.mtime,1692429039889)
+assert.equal(meta.mimeType,'image/jpeg')
+assert.equal(downloadMetadata([received],'another').length,0)
 const parcel = {
   id: 'temporary',
   name: 'docs/file.txt',

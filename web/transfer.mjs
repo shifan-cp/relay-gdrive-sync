@@ -1,4 +1,4 @@
-import { byteRate, chunk, driveDownload, fileDigest, limit, presence, uploadChunks, uploadQueue, uploadRanges } from './queue.mjs'
+import { sourceMetadata, byteRate, chunk, driveDownload, fileDigest, limit, presence, uploadChunks, uploadQueue, uploadRanges } from './queue.mjs'
 import { parallel } from './jobs.mjs'
 import { staging } from './staging.mjs'
 import { folderFiles } from './mobile.mjs'
@@ -27,7 +27,8 @@ async function temporaryUpload(item, job, progress, signal) {
   const probe = !!item.url
   if (!probe) {
     const result = await (await storageRequest('open', JSON.stringify({
-      operation: 'write', batch: job.id, part: item.id, size: item.file.size
+      operation: 'write', batch: job.id, part: item.id, size: item.file.size,
+      name:item.name.split('/').at(-1), mimeType:sourceMetadata(item.file).mimeType, mtime:item.file.lastModified
     }), signal)).json()
     if (result.id) return result
     if (!result.ticket) throw Error('Temporary storage did not return an upload session.')
@@ -124,6 +125,27 @@ function pendingRecords(rows) {
   })
 }
 
+function copyName(name,id) {
+  const dot=name.lastIndexOf('.')
+  const position=dot>0?dot:name.length
+  return name.slice(0,position)+' (Relay '+id.replace(/[^a-zA-Z0-9_-]/g,'').slice(-10)+')'+name.slice(position)
+}
+export function downloadMetadata(rows,device) {
+  const output=[]
+  for (const row of rows) {
+    const p=row.appProperties
+    if(p.kind!=='receipt'||p.target!==device||p.confirmation==='manual'||!p.sourceMime||
+       !/^[a-f0-9]{64}$/.test(p.digest)||!p.parcel)continue
+    const path=row.name.split('/')
+    const filename=path.pop()
+    path.push(p.keptBoth==='yes'?copyName(filename,p.parcel):filename)
+    const ms=Number(p.sourceMtime)
+    output.push({transfer:p.batch,originalName:filename,path:path.join('/'),mimeType:p.sourceMime,
+      bytes:Number(p.bytes),mtime:Number.isSafeInteger(ms)&&ms>0&&ms<253402300800000?ms:0,
+      sha256:p.digest,received:row.createdTime})
+  }
+  return output.sort((a,b)=>String(b.received).localeCompare(String(a.received)))
+}
 export function deliveryHistory(rows, self) {
   rows = pendingRecords(rows)
   const devices = new Map(),
@@ -178,12 +200,7 @@ export async function deliver(item, folder, io) {
     throw Error('Invalid transfer.')
   const parts = pathParts(item.name)
   let name = parts.pop()
-  if (io.copy) {
-    const dot = name.lastIndexOf('.')
-    const position = dot > 0 ? dot : name.length
-    const suffix = item.id.replace(/[^a-zA-Z0-9_-]/g, '').slice(-10)
-    name = name.slice(0, position) + ' (Relay ' + suffix + ')' + name.slice(position)
-  }
+  if (io.copy) name=copyName(name,item.id)
   let dir = folder
   for (const part of parts) dir = await dir.getDirectoryHandle(part, { create: true })
   let handle
@@ -419,10 +436,13 @@ export function transfers({
     })
     signal.throwIfAborted()
     progress(job.partial)
+    const original=sourceMetadata(file)
     const props = job.drive
       ? { relayUpload: item.id }
       : {
           ...job.properties,
+          sourceMime:original.mimeType,
+          ...(original.modifiedTime?{sourceMtime:String(file.lastModified)}:{}),
           sender: job.sender,
           digest: item.digest,
           batch: job.id,
@@ -478,11 +498,12 @@ export function transfers({
             signal: timed(),
             headers: {
               'Content-Type': 'application/json',
-              'X-Upload-Content-Type': 'application/octet-stream',
+              'X-Upload-Content-Type': original.mimeType,
               'X-Upload-Content-Length': String(file.size)
             },
             body: JSON.stringify({
-              name: job.drive ? file.name : name,
+              name: file.name,
+              ...original,
               parents: [parent],
               appProperties: metadata
             })
@@ -491,7 +512,7 @@ export function transfers({
         )
       const put = (url, options, type) => send(url, { ...options, signal: timed() }, type)
       result = await uploadChunks(item, file, open, put, progress, signal)
-    } else result = await create(job.drive ? file.name : name, metadata, file, timed(), parent, send)
+    } else result = await create(file.name, metadata, file, timed(), parent, send)
     if (!result.id || result.sha256Checksum !== item.digest) throw Error('Could not verify ' + name)
     if (!job.drive) {
       item.stored = result.id
@@ -570,13 +591,14 @@ export function transfers({
       parents: [parent],
       appProperties: parent === space ? { protocol: version, ...properties } : properties
     }
+    if (blob) Object.assign(meta,sourceMetadata(blob))
     if (parent === space && description) meta.description = description
     const url = api.replace('/drive/', '/upload/drive/')
     const boundary = crypto.randomUUID()
     const body = new Blob([
       '--' + boundary + '\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n',
       JSON.stringify(meta),
-      '\r\n--' + boundary + '\r\nContent-Type: application/octet-stream\r\n\r\n',
+      '\r\n--' + boundary + '\r\nContent-Type: ' + sourceMetadata(blob).mimeType + '\r\n\r\n',
       blob || '',
       '\r\n--' + boundary + '--\r\n'
     ])
@@ -693,6 +715,15 @@ export function transfers({
         await check()
       }))
     }
+    const metadata=downloadMetadata(rows,self.id)
+    $('metadataExport').hidden=!metadata.length
+    $('metadataExport').onclick=()=>{
+      const link=document.createElement('a')
+      link.href=URL.createObjectURL(new Blob([JSON.stringify(metadata,null,2)],{type:'application/json'}))
+      link.download='Relay-metadata.json'
+      link.click()
+      setTimeout(()=>URL.revokeObjectURL(link.href),30000)
+    }
     const { active, recent } = deliveryHistory(rows, self)
     const summary = document.createElement('strong')
     summary.textContent = active.length + ' pending · ' + recent.length + ' recently delivered'
@@ -746,6 +777,8 @@ export function transfers({
     const p = file.appProperties
     const extra = p.part ? { part: p.part, batch: p.batch, total: p.total } : {}
     if (p.stage) extra.stage = p.stage
+    for (const key of ['sourceMime','sourceMtime','bytes']) if (p[key]) extra[key]=p[key]
+    if(copies.has(file.id))extra.keptBoth='yes'
     if (manual) extra.confirmation = 'manual'
     const receipt = await create(file.name, {
       kind: 'receipt',

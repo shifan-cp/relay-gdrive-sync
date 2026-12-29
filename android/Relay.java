@@ -245,6 +245,29 @@ final class Relay {
     }
 
 
+    private static String mime(String value,String name){
+        if(value==null || value.equals("application/octet-stream")){
+            int dot=name.lastIndexOf('.');
+            if(dot>=0)value=android.webkit.MimeTypeMap.getSingleton()
+                .getMimeTypeFromExtension(name.substring(dot+1).toLowerCase(Locale.ROOT));
+        }
+        return value!=null && value.length()<=100 && value.matches("[a-zA-Z0-9.+_-]+/[a-zA-Z0-9.+_-]+") &&
+            !value.toLowerCase(Locale.ROOT).startsWith("application/vnd.google-apps.")?value:"application/octet-stream";
+    }
+    static long modified(ContentResolver cr,Uri uri){
+        if("file".equals(uri.getScheme()))return new File(uri.getPath()).lastModified();
+        try(Cursor c=cr.query(uri,new String[]{Document.COLUMN_LAST_MODIFIED},null,null,null)){
+            if(c!=null && c.moveToFirst() && !c.isNull(0))return c.getLong(0);
+        }catch(RuntimeException ignored){ /* Optional provider metadata. */ }
+        return 0;
+    }
+    static void restoreTime(ContentResolver cr,Uri uri,long ms){
+        if(ms<=0 || ms>=253402300800000L)return;
+        ContentValues values=new ContentValues();
+        values.put(Document.COLUMN_LAST_MODIFIED,ms);
+        try{cr.update(uri,values,null,null);}
+        catch(RuntimeException ignored){ /* Many document providers expose read-only timestamps. */ }
+    }
     private static Uri doc(Uri tree,String id){
         return DocumentsContract.buildDocumentUriUsingTree(tree,id);
     }
@@ -406,7 +429,7 @@ final class Relay {
                     if(dot<1)dot=name.length();
                     name=name.substring(0,dot)+" (Relay "+sha.substring(0,10)+")"+name.substring(dot);
                 }
-                Uri output=DocumentsContract.createDocument(cr,parent,"application/octet-stream",name);
+                Uri output=DocumentsContract.createDocument(cr,parent,mime(p.optString("sourceMime",null),name),name);
                 if(output==null)throw new Problem("Cannot create file in selected folder.");
                 try(OutputStream out=cr.openOutputStream(output,"w")){
                     if(out==null)throw new IOException();
@@ -415,11 +438,12 @@ final class Relay {
                     downloaded+=size;
                 }
                 verified=sha.equals(digest(cr,output,stop));
+                if(verified)restoreTime(cr,output,p.optLong("sourceMtime",0));
             }
             if(!verified)throw new Problem("Download did not verify. The source is still available.");
             check(stop);
             JSONObject receipt=new JSONObject().put("protocol",PROTOCOL).put("kind","receipt").put("parcel",id);
-            for(String key:new String[]{"sender","target","digest","part","batch","total","stage"})
+            for(String key:new String[]{"sender","target","digest","part","batch","total","stage","sourceMime","sourceMtime","bytes"})
                 if(p.has(key))receipt.put(key,p.getString(key));
             notice(grant(session),row.getString("name"),row.optString("description"),receipt);
             saved++;
@@ -433,7 +457,8 @@ final class Relay {
     }
     private static final class Upload {
         final String session;
-        String temporaryBatch, temporaryPart;
+        String temporaryBatch, temporaryPart, type;
+        long mtime;
         String token;
         long renewed;
         Upload(String session) { this.session=session; }
@@ -453,14 +478,18 @@ final class Relay {
             try {
                 open.setRequestMethod("POST");
                 open.setRequestProperty("Content-Type","application/json; charset=UTF-8");
-                JSONObject info=new JSONObject();
+                JSONObject info=new JSONObject().put("name",name.substring(name.lastIndexOf('/')+1)).put("mimeType",type);
+                if(mtime>0 && mtime<253402300800000L){
+                    if(temporary)info.put("mtime",mtime);
+                    else info.put("modifiedTime",java.time.Instant.ofEpochMilli(mtime).toString());
+                }
                 if (temporary) {
                     open.setRequestProperty("X-Relay-Session",session);
                     info.put("operation","write").put("batch",temporaryBatch).put("part",temporaryPart).put("size",size);
                 } else {
-                    open.setRequestProperty("X-Upload-Content-Type","application/octet-stream");
+                    open.setRequestProperty("X-Upload-Content-Type",type);
                     open.setRequestProperty("X-Upload-Content-Length",Long.toString(size));
-                    info.put("name",name).put("parents",new JSONArray().put("root"));
+                    info.put("parents",new JSONArray().put("root"));
                 }
                 byte[] meta=info.toString().getBytes(UTF_8);
                 write(open,meta,0,meta.length);
@@ -508,7 +537,7 @@ final class Relay {
                             part.setRequestProperty("X-Relay-Session",session);
                             part.setRequestProperty("X-Relay-Ticket",ticket);
                         }
-                        part.setRequestProperty("Content-Type","application/octet-stream");
+                        part.setRequestProperty("Content-Type",type);
                         part.setRequestProperty("Content-Range","bytes "+(probe?"*":position+"-"+(end-1))+"/"+size);
                         write(part,buffer,(int)(position-start),probe?0:(int)(end-position));
                         int code=part.getResponseCode();
@@ -547,7 +576,12 @@ final class Relay {
 
     private static JSONObject uploadFile(Context context, Intent intent, Upload upload, BooleanSupplier stop,
                                          LongConsumer progress) throws Exception {
-        try(InputStream in=context.getContentResolver().openInputStream(intent.getData())) {
+        ContentResolver cr=context.getContentResolver();
+        String type=null;
+        try{type=cr.getType(intent.getData());}catch(RuntimeException ignored){}
+        upload.type=mime(type,intent.getStringExtra("filename"));
+        upload.mtime=modified(cr,intent.getData());
+        try(InputStream in=cr.openInputStream(intent.getData())) {
             if (in==null) throw new Problem("Cannot open this file.");
             return upload.send(intent.getStringExtra("filename"),intent.getLongExtra("size",-1),in,stop,progress);
         }
@@ -619,6 +653,8 @@ final class Relay {
             .put("sender",sender).put("phone","Android").put("target",target)
             .put("batch",batch).put("part",part).put("total",String.valueOf(intent.getIntExtra("total",1))).put("bytes",Long.toString(size))
             .put("digest",file.getString("sha256Checksum"));
+        props.put("sourceMime",upload.type);
+        if(upload.mtime>0 && upload.mtime<253402300800000L)props.put("sourceMtime",Long.toString(upload.mtime));
         if(temporary) props.put("temporary","yes");
         if(intent.getBooleanExtra("sync",false))props.put("sync","yes");
         check(stop);

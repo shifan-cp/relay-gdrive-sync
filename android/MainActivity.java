@@ -240,7 +240,7 @@ public final class MainActivity extends Activity {
         AlertDialog.Builder dialogBuilder=new AlertDialog.Builder(this);
         if (other) dialogBuilder.setView(fallback);
         dialogBuilder.setTitle("Send to "+devices.getSelectedItem()+"?")
-            .setMessage(name+"\n\n"+(temp?"Relay temporary storage is managed by the operator, who can access file contents. Keep your original. Temporary copies move to Drive trash after 3 days, even if downloaded.":
+            .setMessage(name+"\n\n"+(temp?"Relay temporary storage is managed by the operator, who can see original filenames, metadata and contents. Keep your original. Temporary copies move to Drive trash after 3 days, even if downloaded.":
                 "A copy stays in My Drive of "+relay.get(role+"Email")+"."+
                 (other?" Relay will give "+relay.get("primaryEmail")+" read access to this file only. Sign in on the PC with that primary account.":"")))
             .setNegativeButton("Cancel",null).setPositiveButton("Upload & send",(dialog,which) -> {

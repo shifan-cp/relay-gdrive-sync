@@ -16,7 +16,8 @@ const call=(path,cookie='',body=null,headers={})=>worker.fetch(new Request(base+
   method:/^(callback|android-start)/.test(path)?'GET':'POST',headers:{origin:base,cookie,...headers},body
 }),env)
 const batch=crypto.randomUUID(),part=crypto.randomUUID()
-const payload=JSON.stringify({operation:'write',batch,part,size:4})
+const original={name:'1692429039889 (1) – 夏.jpg',mimeType:'image/jpeg',mtime:1692429039889}
+const payload=JSON.stringify({operation:'write',batch,part,size:4,...original})
 const scope='https://www.googleapis.com/auth/drive'
 const folders=[]
 let cleanups=0, createdTime=new Date().toISOString()
@@ -84,7 +85,11 @@ assert.equal(redirected.headers.get('X-Relay-Stage'),'renew')
 redirectRenewal=false
 const opened=await (await call('storage-open',a,payload)).json()
 assert(opened.ticket && !opened.ticket.includes('opaque'))
-assert.equal(stored.name,batch+'-'+part)
+assert.equal(stored.name,original.name)
+assert.equal(stored.mimeType,original.mimeType)
+assert.equal(stored.modifiedTime,new Date(original.mtime).toISOString())
+assert.equal(stored.createdTime,undefined)
+assert.equal((await call('storage-open',a,JSON.stringify({...JSON.parse(payload),name:'../outside'}))).status,400)
 assert.equal(stored.appProperties.owner,'ownerA')
 assert.equal(stored.description,undefined)
 const upload={'X-Relay-Ticket':opened.ticket,'Content-Range':'bytes 0-3/4','Content-Length':'4'}

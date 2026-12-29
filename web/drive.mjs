@@ -1,4 +1,4 @@
-import { fileDigest, driveDownload, uploadChunks, chunk, limit } from './queue.mjs'
+import { sourceMetadata, fileDigest, driveDownload, uploadChunks, chunk, limit } from './queue.mjs'
 import { driveQuery } from './folders.mjs'
 
 export const api = 'https://www.googleapis.com/drive/v3/files',
@@ -178,6 +178,7 @@ export function driveFilesApi(request) {
         parent = dirs.get(prefix)
       }
       const url = api.replace('/drive/', '/upload/drive/')
+      const meta={...sourceMetadata(blob),...(dst?{}:{name,parents:[parent]})}
       if (size > chunk) {
         const signal = new AbortController().signal
         const state = {}
@@ -189,10 +190,10 @@ export function driveFilesApi(request) {
               signal: AbortSignal.timeout(180000),
               headers: {
                 'Content-Type': 'application/json',
-                'X-Upload-Content-Type': 'application/octet-stream',
+                'X-Upload-Content-Type': meta.mimeType,
                 'X-Upload-Content-Length': String(size)
               },
-              body: JSON.stringify(dst ? {} : { name, parents: [parent] })
+              body: JSON.stringify(meta)
             },
             'upload'
           )
@@ -211,22 +212,16 @@ export function driveFilesApi(request) {
           }
         }
       }
-      if (dst)
-        return request(url + '/' + dst.id + '?uploadType=media', {
-          method: 'PATCH',
-          body: blob,
-          headers: { 'Content-Type': 'application/octet-stream' }
-        })
       const boundary = crypto.randomUUID()
       const body = new Blob([
         '--' + boundary + '\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n',
-        JSON.stringify({ name, parents: [parent] }),
-        '\r\n--' + boundary + '\r\nContent-Type: application/octet-stream\r\n\r\n',
+        JSON.stringify(meta),
+        '\r\n--' + boundary + '\r\nContent-Type: ' + meta.mimeType + '\r\n\r\n',
         blob,
         '\r\n--' + boundary + '--\r\n'
       ])
-      return request(url + '?uploadType=multipart', {
-        method: 'POST',
+      return request(url + (dst ? '/' + dst.id : '') + '?uploadType=multipart', {
+        method: dst ? 'PATCH' : 'POST',
         body,
         headers: { 'Content-Type': 'multipart/related; boundary=' + boundary }
       })

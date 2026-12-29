@@ -107,6 +107,7 @@ public final class CopyService extends Service {
                 });
                 message = "Finishing copy…";
             }
+            Relay.restoreTime(getContentResolver(),target,Relay.modified(getContentResolver(),source));
             result = "Copy saved. For cloud destinations, check sync in the provider app.";
             }
         } catch (Relay.Problem e) {

@@ -16,6 +16,15 @@ export async function fileDigest(file, signal, progress) {
   return hex(digest)
 }
 
+export function sourceMetadata(file) {
+  const type=file?.type || ''
+  const mimeType=type.length<=100 && /^[a-z0-9.+_-]+\/[a-z0-9.+_-]+$/i.test(type) &&
+    !/^application\/vnd\.google-apps\./i.test(type) ? type : 'application/octet-stream'
+  const ms=file?.lastModified
+  return Number.isSafeInteger(ms) && ms>0 && ms<253402300800000 ?
+    {mimeType,modifiedTime:new Date(ms).toISOString()} : {mimeType}
+}
+
 export function byteRate(now = () => performance.now()) {
   let start = now(), base = 0, previous = 0, label = ''
   return (bytes) => {
@@ -135,7 +144,7 @@ export async function uploadRanges(state, file, request, progress, signal, probe
         method: 'PUT',
         signal,
         redirect: 'error',
-        headers: { 'Content-Range': 'bytes ' + range, 'Content-Type': 'application/octet-stream' },
+        headers: { 'Content-Range': 'bytes ' + range, 'Content-Type': sourceMetadata(file).mimeType },
         body: probe ? new Blob() : file.slice(offset, end)
       },
       'upload'
