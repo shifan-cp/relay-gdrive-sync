@@ -308,7 +308,7 @@ const request=async(url,opts={})=>{
  return {files:url.includes('spaces=appDataFolder')?receipts:[]}
 }
 const extra={id:'secondary',email:'extra@example.test',request:async(url,opts={})=>{
- if(url.includes('spaces=drive'))return {files:removed?[stageRow]:[stageRow,payload]}
+ if(url.includes('spaces=drive'))return {files:removed?[stageRow]:[stageRow,{id:'unrelated'},payload]}
  if(url.includes('alt=media')){order.push('extra download');return file}
  if(opts.method==='DELETE'){order.push('extra remove');removed=true;return null}
  if(opts.method==='PATCH'){order.push('extra trash');return null}
@@ -327,7 +327,7 @@ init.attach(extra,true)
 await wait()
 assert.deepEqual(order,[])
 assert.equal($('downloadCount').textContent,'1 waiting')
-$('refreshDelivery').click()
+$('refreshActivity').click()
 await wait()
 assert.equal(offered,1)
 document.querySelector('#downloads button').click()

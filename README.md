@@ -1,71 +1,91 @@
 # Relay
 
-**One-way file transfers between phones, computers and Google Drive.** Built by [Shifan Cp](https://github.com/shifan-cp).
+**Send files between your phone, computer and Google Drive.** Relay runs in a browser and supports one-way transfers up to **15 GiB per file**. Built by [Shifan Cp](https://github.com/shifan-cp).
 
-[Open Relay](https://relay-gdrive-sync.olog2n.workers.dev/) · [Set up your own copy](#set-up-your-own-relay) · [Practice with sample files](https://github.com/shifan-cp/relay-gdrive-sync/tree/main/rehearsal)
+[Open Relay](https://relay-gdrive-sync.olog2n.workers.dev/) · [Try the sample files](./docs/walkthrough/) · [Host your own copy](#set-up-your-own-relay) · [Development](#development)
 
-Relay runs in your browser. You can send a folder from a laptop today and save it on a phone later. Google Drive holds the copies while the receiver is offline and keeps them after delivery. Each file can be up to **15 GiB**, subject to available Drive space, device storage and browser support.
+Send a folder from a laptop today and save it on a phone later. The devices can be online at different times because Drive holds the copies. **Copies remain in Drive after delivery** and use space in the selected account.
 
-## Send your first file
+## First transfer
 
-1. Open the same Relay site on both devices. Sign in with the **same primary Google account**. If the Google app is in testing, use an invited account.
-2. In **Profile**, save a distinct name for each device, such as Laptop and Phone. **Check access** tests Drive reads. Use a small sample file to test writing.
-3. On the laptop, open **Send**. Choose **This device** as the sender, then **Phone** as the receiver. Use **Refresh** if needed.
-4. Choose a transfer Drive account and a private folder. Select a file or folder, then press **Send**. Keep the tab open and the device awake until **Activity** shows **Uploaded**.
-5. Open Relay on the phone. In **Incoming transfer**, select **Choose download folder** or use **Download through Google Drive**. Choose **Later** to return through **Activity → Downloads**.
+1. Open the same Relay site on both devices and sign in with the **same primary Google account**. The hosted test release requires an invited account.
+2. In **Profile**, give each device a different name, such as Laptop and Phone. Save both profiles. **Check access** tests reads. Use a small sample file to test the full transfer.
+3. On Laptop, open **Send**. Select **This device**, then **Phone**. Choose **Refresh** if the receiver is missing.
 
-| Laptop · Choose the route | Phone · Choose where to save |
+| Name each device | Choose the sender and receiver |
 | --- | --- |
-| <img src="./relay-send.png" width="320" alt="Send screen with Laptop as sender, Phone as receiver and a private Drive transfer folder selected"> | <img src="./relay-receive.png" width="320" alt="Incoming transfer with the device folder picker and Google Drive links for two files"> |
+| <img src="./docs/screenshots/profile.png" width="285" alt="Profile showing the device name Laptop and Save profile button"> | <img src="./docs/screenshots/send.png" width="285" alt="Send screen with Laptop, Phone and the transfer Drive selected"> |
 
-*Relay screens shown with sample data. Available save options depend on your browser.*
+4. Select a transfer account and **Choose Drive folder**. Open a private folder and press **Use this folder**. Anyone with access to the parent folder may see the copies.
+5. Add files or a folder and press **Send**. Keep the laptop awake and the tab open until **Activity** shows **Uploaded**.
+6. Open Relay on Phone. Select **Choose download folder** to save into an existing device folder. To wait, select **Later** and return to **Activity → Downloads → Download files**.
 
-## Choose a route
+| Choose where Drive holds the copies | Save on the receiving device |
+| --- | --- |
+| <img src="./docs/screenshots/drive.png" width="285" alt="My Drive folder picker showing Relay transfers and Use this folder"> | <img src="./docs/screenshots/receive.png" width="285" alt="Incoming transfer with a native folder button and individual Drive links"> |
 
-| Task | Sender → receiver | Where the files go |
-| --- | --- | --- |
-| Send to another device | This device → registered device | A transfer folder in Drive, then the receiver's chosen location |
-| Upload to Drive | This device → Google Drive | The selected Drive account and destination folder |
-| Download from Drive | Google Drive → this device | The local folder you choose or the browser's download location |
-| Copy folder updates repeatedly | **Home → Create folder pair** | The chosen receiving folder after preview and approval |
+*Screenshots use sample account and transfer data. Available save options depend on your browser.*
 
-**An offline receiver can collect files later.** For a device that has never signed in, choose **New or offline device** and enter a unique name. On the new device, open **Profile**, select the pending name and save it. Relay checks for files on startup, reconnect, return to the tab and every minute while visible. Keep Relay open to receive the prompt.
+### If the receiver is offline
 
-### Where downloads go
+Relay checks for incoming files on startup, on reconnect, when you return to the tab and every minute while visible. Open **Activity → Refresh** to check immediately. The prompt appears inside Relay.
 
-- **Device folder picker** — Select an existing folder and grant write access. Relay preserves nested paths and verifies the saved file before recording delivery. If a different file has the same name, choose **Keep both** to save a separate copy.
-- **Google Drive links** — Open each link with the account holding the files. The browser or Drive app controls the save location. On a phone, use **Download** or **Save to Files** where available. Select **I saved all files** only after checking each download. Relay records this as manual confirmation.
-- **Earlier browser copies** — If **Profile → Export earlier browser copies** appears, use it before clearing site data. New transfers do not use browser folders as a download destination.
+For a device that has never connected, select **New or offline device** and enter a unique name. On the receiver, select the pending name in **Profile** and save it.
 
-### Drive accounts and storage
+### If the device cannot open a folder picker
 
-Use **Sign in to another Drive** to connect one additional account. Return to Relay and use **Check sign-in** if needed. For a device transfer through that account, connect it on both devices. Registrations and receipts remain in the primary account. Saved folder pairs also use the primary account.
+Expand **Download through Google Drive**. Open each link with the Google account holding the file. Your browser or Drive app controls the save location. On mobile, use **Download** or **Save to Files** where available. Check every saved file before selecting **I saved all files**.
 
-The Drive picker supports **My Drive**, **Shared with me** and **Starred**. Open a folder with write access and choose **Use this folder**. Creating a folder takes effect immediately. Anyone with access to the selected parent may see transfer copies.
+New downloads go to device storage or through Drive. If **Profile → Export earlier browser copies** appears, export those older files before clearing site data.
 
-**Uploaded** means Drive has the file. **Delivered** means Relay verified the receiver's copy. If someone removes a Drive copy before delivery, that file can disappear from the waiting list. Restore it and its transfer folder from Drive Trash, or resend it. Removing a Drive copy leaves files already saved on a device intact.
+## Track a transfer
 
-### Large files and interruptions
+| Status | What it means |
+| --- | --- |
+| Queued | The upload is waiting in this tab. Keep it open. |
+| Uploaded | Drive has the file. The sender can go offline. |
+| Waiting | The receiver still needs to collect the file. |
+| Delivered | Relay verified the saved file against its SHA-256 digest. |
+| Confirmed by receiver | The receiver manually confirmed downloads through Drive links. |
 
-Relay processes large files in 8 MiB chunks and checks SHA-256 incrementally. Uploads can resume from the last byte Drive acknowledged while the tab retains the session. Transient failures retry up to five times. A paused download restarts from the beginning. Reloading loses unfinished upload selections. Leave enough free space for the file and any replacement copy.
+If someone removes a Drive copy before delivery, it can disappear from the waiting list. Restore it and its transfer folder from Drive Trash, or resend it. Files already saved on the receiving device stay in place.
 
-The 15 GiB boundary has automated range tests. A full 15 GiB transfer over a live Drive connection has not been verified.
+## Choose a workflow
 
-## Folder pairs
+| Goal | Route |
+| --- | --- |
+| Send a one-time copy | **Send → This device → receiving device** |
+| Upload directly to Drive | **Send → This device → Google Drive** |
+| Download selected files | **Send → Google Drive → This device** |
+| Preview a whole folder once | **Pairs → Create folder pair → Preview once** for a device and Drive |
+| Repeat a one-way copy | Save a folder pair and review each preview before applying it |
 
-1. Open **Home → Create folder pair**. Choose the sender, then the receiver. Select an existing local folder in a browser that supports system folder access.
-2. Choose a Drive folder. For two devices, choose a private Drive parent for the shared transfer folder. Save the pair, then open **Pairs → Refresh → Connect local folder** on the other device.
-3. Preview the changes and review every replacement. Apply on the sending device first, then on the receiver. After reversing direction, run the new sender first.
+### Folder pairs
 
-**Extra files stay in place.** A pair can replace changed files at matching paths. Deletions never propagate. Older two-way pairs need a one-way direction before they can run. Disconnecting a pair leaves its Drive folder intact.
+1. Open **Home → Create folder pair**. Choose the sender and receiver, then select an existing device folder. Folder pairs require system folder access.
+2. Choose a Drive folder. For two devices, choose a private Drive parent, save the pair, and open **Pairs → Refresh → Connect local folder** on the second device.
+3. Select a preview schedule and review the route. Apply the preview on the sender first, then on the receiver. If you reverse direction, run the new sender first.
 
-Preview manually, every 15 minutes, hourly, every 12 hours or daily. Scheduled previews require an open, visible, online tab and still need approval. **Sync all** previews saved pairs together. Relay can run two independent pairs concurrently and blocks overlapping folders in a batch. Empty directories, permissions and timestamps are skipped. Google-native documents, shortcuts and duplicate names stop the scan.
+| Review completed transfers | Check a folder pair before saving |
+| --- | --- |
+| <img src="./docs/screenshots/activity.png" width="285" alt="Activity showing two delivered files in delivery history"> | <img src="./docs/screenshots/review.png" width="285" alt="Pair review showing local Project notes, Drive Notes backup and hourly previews"> |
 
-## Privacy and sign-in
+**One-way copies keep destination-only files.** A folder pair can replace changed files at matching paths after approval. One-time device deliveries offer **Keep both** for a conflicting filename. Deletions never propagate. Older two-way pairs need a direction before they can run.
 
-Files travel between your browser and Google Drive. The Cloudflare Worker handles Google sign-in and session renewal. Relay uses Drive app data for device registrations and receipts, and local browser storage for settings, folder handles and history. Clearing site data can disconnect your device from pending transfers.
+Previews can run manually, every 15 minutes, hourly, every 12 hours or daily. Scheduled previews require an open, visible and online tab. **Sync all** previews saved pairs together. Two independent pairs can run concurrently. Overlapping folders, duplicate names, shortcuts and Google-native documents can block a scan. Empty folders, timestamps and permissions are skipped.
 
-Read the [privacy policy](https://relay-gdrive-sync.olog2n.workers.dev/privacy) and [terms](https://relay-gdrive-sync.olog2n.workers.dev/terms) before using Relay. You can revoke access in [Google Account connections](https://myaccount.google.com/connections).
+### Accounts and large files
+
+- **Another Drive account.** In Send, use **Sign in to another Drive**. Return and select **Check sign-in** if needed. For device transfers, connect the same extra account on both devices. Registrations, receipts and saved pairs use the primary account.
+- **Shared folders.** The picker supports **My Drive**, **Shared with me** and **Starred**. Open a folder with write access for uploads. Creating a folder takes effect immediately.
+- **Large files.** Relay streams in 8 MiB chunks and checks SHA-256 incrementally. Allow enough Drive quota and disk space for a replacement copy. Simulated transfers cover the 15 GiB range boundary. A live 15 GiB Drive transfer has not been verified.
+- **Interruptions.** Transient failures retry up to five times. Uploads can resume from the last byte Drive acknowledged while the tab retains the session. Paused downloads restart from the beginning. Reloading loses unfinished upload selections.
+
+## Data and access
+
+Files travel between the browser and Google Drive. The Cloudflare Worker handles Google sign-in and session renewal. Relay uses Drive app data for device registrations and receipts. The browser keeps device settings, folder handles and sync history. Clearing site data can disconnect your device from pending transfers.
+
+[Privacy policy](https://relay-gdrive-sync.olog2n.workers.dev/privacy) · [Terms of use](https://relay-gdrive-sync.olog2n.workers.dev/terms) · [Manage Google access](https://myaccount.google.com/connections)
 
 ## Set up your own Relay
 
@@ -94,18 +114,7 @@ To configure an already deployed Worker without redeploying the app, use the sam
 
 Review the privacy and terms pages before inviting others. For public access, follow Google's restricted-scope verification process. Publishing the repository does not publish the Google consent screen.
 
-## Project layout
-
-- **web/** contains the browser app, service worker, icons and public pages.
-- **server/** contains the Cloudflare Worker for Google sign-in and sessions.
-- **scripts/** contains setup, the production build and the local Python server.
-- **tests/** contains Node tests. **ui-tests/** has its own locked dependencies for browser simulations.
-- **rehearsal/** contains sample files and the recording walkthrough.
-- **dist/** is generated by the build. Only approved web files, the screenshots and this guide are published as static assets.
-
-Keep local secrets in the ignored root `.dev.vars` file.
-
-## Development checks
+## Development
 
 Run these commands from the repository root with Node.js 24 or newer.
 
@@ -116,8 +125,22 @@ npm run test:ui
 npm run build
 ```
 
-The UI tests simulate browser storage and Google responses. Verify a real transfer with disposable files before inviting users. Use `npm run dev` for local Worker development after setup. On Windows, `Start.cmd` starts the separate Python static server.
+Use `npm run dev` for the local Worker on port 8787. On Windows, `Start.cmd` launches the Python static preview on port 8765. The preview serves public files and does not run the Worker.
 
-## Production
+| Location | Responsibility |
+| --- | --- |
+| `web/index.html`, `app.css`, `app.mjs` | Interface, account state and folder-pair workflow |
+| `web/drive.mjs`, `folders.mjs`, `plan.mjs`, `jobs.mjs` | Drive requests, folder scans, change planning and overlap checks |
+| `web/transfer.mjs`, `queue.mjs`, `staging.mjs`, `mobile.mjs` | Transfers, chunking, receipts and device downloads |
+| `server/worker.mjs` | Google OAuth callbacks, sessions and static assets |
+| `scripts/` | Guided setup, build and preview server. Both use `assets.json` to select public files. |
+| `tests/`, `ui-tests/` | Node test suites and simulated browser workflows |
+| `docs/` | Screenshots and a [walkthrough with disposable files](./docs/walkthrough/) |
 
-For automatic deployment on pushes to main, configure CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN in GitHub Actions repository secrets. Use a Workers Scripts Edit token scoped to the deployment account. Until configured, the workflow tests and builds only. For manual deployments run `npm run deploy`.
+The build generates `dist/`. Only listed web assets, the README and six screenshots are published. Keep credentials and test files outside that directory.
+
+### Publish an update
+
+Run `npm run deploy` to run the Node tests, build and publish to Cloudflare. Run `npm run test:ui` separately before manual releases.
+
+GitHub Actions runs both suites and the build on pushes to `main` or manual dispatch. To enable deployment, configure the repository secrets `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN`. Without both secrets, the workflow skips publication.

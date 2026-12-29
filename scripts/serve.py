@@ -1,22 +1,35 @@
+"""Local static preview using the production asset list."""
+import json
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-import os
-root = Path(__file__).resolve().parents[1]
-os.chdir(root / 'web')
+
+ROOT = Path(__file__).resolve().parents[1]
+ASSETS = json.loads((ROOT / 'scripts/assets.json').read_text(encoding='utf-8'))
+FILES = {'/' + name: ROOT / 'web' / name for name in ASSETS['web'] if name != '_headers'}
+FILES['/README.md'] = ROOT / 'README.md'
+for name in ASSETS['screenshots']:
+    FILES['/docs/screenshots/' + name] = ROOT / 'docs/screenshots' / name
+for path, page in {'/': 'index', '/privacy': 'privacy', '/terms': 'terms'}.items():
+    FILES[path] = FILES['/' + page + '.html']
+
+
 class Relay(SimpleHTTPRequestHandler):
-    extensions_map = {'.mjs':'text/javascript','.webmanifest':'application/manifest+json','.md':'text/plain; charset=utf-8'}
+    extensions_map = {
+        '.mjs': 'text/javascript',
+        '.webmanifest': 'application/manifest+json',
+        '.md': 'text/plain; charset=utf-8',
+    }
+
     def translate_path(self, path):
-        if path.split('?')[0] in {'/README.md','/relay-send.png','/relay-receive.png'}:
-            return str(root / path.split('?')[0][1:])
-        return super().translate_path(path)
+        return str(FILES[path.partition('?')[0]])
 
     def send_head(self):
-        if self.path in ('/privacy','/terms'):
-            self.path += '.html'
-        if self.path.split('?')[0] not in {'/', '/index.html','/app.mjs','/transfer.mjs','/queue.mjs','/mobile.mjs','/staging.mjs','/sha256.mjs','/folders.mjs','/jobs.mjs','/privacy.html','/terms.html','/plan.mjs','/sw.js','/manifest.webmanifest','/192.png','/512.png','/README.md','/relay-send.png','/relay-receive.png'}:
+        if self.path.partition('?')[0] not in FILES:
             self.send_error(404)
-            return
+            return None
         return super().send_head()
+
+
 if __name__ == '__main__':
     server = ThreadingHTTPServer(('127.0.0.1', 8765), Relay)
     print('Open http://localhost:8765 in Chrome. Press Ctrl+C to stop.')

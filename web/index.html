@@ -1,245 +1,348 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="author" content="Shifan Cp">
-<title>Relay · Folder sync</title><meta name="theme-color" content="#102f32"><link rel="manifest" href="manifest.webmanifest"><link rel="icon" href="192.png">
-<style>
-*{box-sizing:border-box}body{margin:0;background:#f1f5f3;color:#153535;font:16px/1.45 system-ui}main{max-width:540px;margin:auto;padding:24px 17px 50px}header,.row,summary{display:flex;align-items:center;gap:12px}header{font-size:23px;font-weight:750;letter-spacing:-1px;margin-bottom:28px}header img{border-radius:13px}header button,.row button{margin-left:auto}button,input,select{font:inherit;color:inherit;border-radius:13px;padding:12px;border:1px solid #cfddda;background:white;max-width:100%}button,summary{cursor:pointer;font-weight:650}button:disabled{opacity:.5;cursor:default}button:active{transform:scale(.98)}header button,.row button{font-size:14px;padding:10px 13px}h1{font-size:30px;letter-spacing:-1.3px;margin:0}p,small{color:#546d6b;font-size:14px;margin:5px 0 16px}section,details{padding:18px;border-radius:21px;background:white;margin:16px 0;box-shadow:0 3px 15px #173c3510}section:first-of-type{background:#102f32;color:white}section:first-of-type small{color:#b8d6d2}section:first-of-type button{background:#26484b;color:white;border-color:#476467}.row>div{flex:1;min-width:0;overflow-wrap:anywhere}.row+.row{border-top:1px solid #385457;padding-top:18px;margin-top:18px}.row svg{width:28px;stroke:#95f4c2;fill:none;stroke-width:1.7}small{display:block;margin:0}h2{font-size:16px;margin:0 0 14px}nav{display:grid;grid-template-columns:repeat(3,1fr);gap:7px}nav button{padding:10px 0;font-size:13px}nav b{display:block;font-size:23px}button[aria-pressed=true]{background:#def9ec;border-color:#128258;color:#096341}#hint{margin:14px 0 0}.primary{width:100%;background:#087654;color:white;border:none;padding:16px}summary{justify-content:space-between;font-size:14px}summary:after{content:'+'}details[open] summary:after{content:'−'}input,select{width:100%;margin:9px 0}#status{margin:14px 0;white-space:pre-line;overflow-wrap:anywhere;font-size:14px}dialog{width:min(94%,480px);border:none;border-radius:20px;color:inherit}dialog::backdrop{background:#09242999}pre{max-height:42vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}dialog button{margin:4px}a{color:#076d50}
-[hidden]{display:none!important}#welcome{padding-top:8vh;text-align:center}#welcome article{background:#102f32;color:white;border-radius:28px;padding:36px 22px}#welcome article p{color:#c9e0da;margin:12px auto 25px;max-width:300px}#welcome img{border-radius:20px}#welcome .primary{background:#abf5cf;color:#103431}#welcome details{text-align:left}#welcome code{overflow-wrap:anywhere}#notice{margin-top:18px}#welcome small{margin-top:20px}
-#jobs article{background:white;border-radius:16px;padding:14px;margin:10px 0;overflow-wrap:anywhere}
-#jobs button,#saveJob,#preview{font-size:14px;padding:10px 12px}
-#jobs button{margin:10px 6px 0 0}
-#jobs output{display:block;color:#087654;font-size:13px}
-#jobs h2{margin:0}#jobs input{width:auto;margin-right:10px;accent-color:#087654}#status{position:sticky;top:4px;background:#f1f5f3;z-index:2;max-height:6em;overflow:auto}#jobs{margin-bottom:24px}
-#editor{display:flex;gap:8px}#editor button{flex:1}
-#delivery label{display:block;font-size:14px;font-weight:600;margin-top:14px}
-#delivery .transferCard{background:#f1f5f3;border-radius:14px;padding:14px;margin:12px 0;overflow-wrap:anywhere}
-.transferCard progress{display:block;width:100%;height:10px;margin:9px 0;accent-color:#087654}
-#delivery .transferControl{font-size:13px;padding:8px 12px;margin:8px 6px 0 0;width:auto}
-#delivery .transferControl:last-child{color:#843b32}
-#presence{display:block;margin:6px 0;color:#31665d}
-#delivery h2{margin:22px 0 4px}#deliveryStatus,#deliveryLog{overflow-wrap:anywhere;white-space:pre-line;margin-top:12px;font-size:14px}
-#deliveryLog{max-height:240px;overflow:auto}#deliveryLog small{display:block;padding:6px 0;border-top:1px solid #e2eeea}
-#welcome #start{background:white;color:#18332f;border-radius:28px;font-weight:600}#welcome #start:disabled{cursor:default}#welcome footer, #workspace footer{margin:24px 0;text-align:center;font-size:14px}#welcome .about{text-align:left;padding:0 6px}#welcome .about p{margin:8px 0 14px}#welcome .about h2{margin:0}
-#workspace{max-width:680px}#workspace header{margin-bottom:14px}#workspace h1{font-size:24px}
-#workspace .panel{background:white;color:#153535}#workspace .panel small{color:#48625e}
-#workspace .panel button:not(.primary){color:#146349;background:#edf6f1;border-color:transparent}
-.identity{padding:14px 0;overflow-wrap:anywhere}.identity strong{font-size:18px}
-#tabs{display:flex;background:#dfebe5;border-radius:14px;padding:4px;margin:10px 0 18px}
-#tabs button{flex:1;background:transparent;border:0;color:#35534f;font-size:14px;padding:12px 2px}
-#tabs button[aria-pressed=true]{background:#123b36;color:white}
-#workspace #status{font-size:13px;margin:8px 0}
-#workspace .endpoint{padding:12px;background:#f1f5f3;border-radius:12px;margin:12px 0;overflow-wrap:anywhere}
-#connectionEditor h2{margin-top:14px}#editor{flex-wrap:wrap}
-.deleteOption{display:flex;align-items:center;gap:8px;font-size:14px}
-#workspace .deleteOption input{width:18px;accent-color:#087654}
-#activity details{margin:10px 0;padding:15px}
-#activity summary span{font-size:12px;color:#466860;margin-left:auto;margin-right:12px}
-#activity .transferCard,#deviceList article,#invites article{padding:12px;margin:10px 0;background:#f6f9f7;border-radius:12px;overflow-wrap:anywhere}
-#activity .transferControl{font-size:13px;padding:8px 12px;margin:8px 6px 0 0}
-#routeHint{margin-top:10px}#workspace .textButton{margin-top:12px;font-size:14px}
-#cards select{font-size:14px;margin-bottom:0}#cards output{margin-top:8px}
-#deliveryStatus{margin-bottom:12px}
-#modal:has(.drivePicker){width:min(94vw,500px);overflow-wrap:anywhere}
-.drivePicker{display:grid;gap:9px;max-height:58vh;overflow:auto;padding:2px}
-.driveTabs{display:flex;gap:6px}.driveTabs button{flex:1;font-size:14px}
-#modal .drivePicker button{margin:0;padding:11px;text-align:left;overflow-wrap:anywhere}
-#modal .driveTabs button{text-align:center}
-.drivePicker details{margin:0;padding:12px;background:#edf7f2;border-radius:12px;box-shadow:none}
-.drivePicker input[type=checkbox]{width:18px;flex:none}
-.drivePicker details small{color:#8b382e}
-.drivePicker details button,#modal:has(.drivePicker) #confirm{background:#087654;color:white}
-#profileLink{display:flex;min-width:0;flex:1;gap:11px;align-items:center;text-align:left;border:none;background:transparent;padding:4px 0}
-#profileLink span{min-width:0;overflow-wrap:anywhere}
-#profileLink strong,#profileLink small{display:block}
-#initials{background:#d1eddf;color:#13574a;border-radius:50%;flex:none;width:42px;height:42px;display:grid;place-items:center}
-#profileEmail{background:#f2f6f5;color:#425957}
-.locationBox{padding:13px;border-radius:15px;background:#f1f6f4;margin:12px 0;overflow-wrap:anywhere}
-#delivery .locationBox h2{margin:0 0 6px;font-size:15px}
-.locationBox button,#sendLocal #chooseSourceFolder{font-size:14px;padding:11px}
-#uploadPath,#sourceFolderPath{font-weight:600;overflow-wrap:anywhere;margin:6px 0 10px}
-#storageChoice{border:1px solid #d7e5de}
-#storageChoice label{margin-top:0}
-#storageChoice #storagePurpose{margin-top:14px}
-#connectDrive button{margin-bottom:6px}
-#driveMessage{overflow-wrap:anywhere}
-.folderGrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
-#modal .folderGrid button{padding:12px 9px;min-height:56px;text-align:left;overflow-wrap:anywhere;margin:0;font-size:14px}
-#modal .folderGrid button:before{content:"";display:block;background:#359071;width:19px;height:14px;border-radius:3px;margin:2px 0 7px;box-shadow:inset 0 3px #72b79d}
-#modal .driveTabs button{padding:10px 4px;font-size:13px}
-#modal:has(.drivePicker){padding:18px}
-.drivePicker{grid-template-columns:minmax(0,1fr)}
-@media(max-width:540px){#modal:has(.drivePicker){width:100%;max-width:100%;margin:auto 0 0;border-radius:22px 22px 0 0;padding-bottom:calc(18px + env(safe-area-inset-bottom))}#modal .drivePicker input{font-size:16px}#modal #heading{font-size:18px}.identity #switch{font-size:12px;padding:9px}}
-body:has(#workspace:not([hidden])){background:#161b20;color:#f2f6f9;color-scheme:dark}
-#workspace{padding-bottom:110px;max-width:680px;overflow-wrap:anywhere}
-#workspace :is(section,details,article,.endpoint,.panel),#workspace #activity article,#workspace #deviceList article,#workspace #invites article,#workspace #cards article,#modal{background:#242a30;color:#eef5f8;border-color:#404951}
-#workspace :is(small,p,output,summary span),#workspace #activity summary span,#modal small,#modal p{color:#b1c4ce}
-#workspace :is(button,input,select),#workspace #profileEmail,#modal :is(button,input){background:#303a42;border-color:#485660;color:#e7f5fc;min-height:44px}
-#workspace :is(input,select){max-width:100%;accent-color:#92d7ed}
-#workspace #status{background:#161b20;color:#acdff0}
-#workspace .primary,#modal #confirm,#workspace .createPair{background:#9cd9eb;color:#102832;border:none}
-#workspace #tabs{position:fixed;bottom:0;left:50%;transform:translateX(-50%);width:min(100%,660px);z-index:5;background:#242a30;border-radius:20px 20px 0 0;margin:0;padding:9px 6px calc(9px + env(safe-area-inset-bottom));box-shadow:0 -5px 22px #10141a66}
-#workspace #tabs button{background:transparent;color:#bccbd3;border:none;font-size:13px}
-#workspace #tabs button[aria-pressed=true],#workspace nav button[aria-pressed=true],#modal button[aria-pressed=true]{background:#304d5b;color:#bcf0ff;border-color:#8bc7dc}
-#workspace #home,#workspace #connectionEditor section{background:transparent;padding:0;box-shadow:none}
-#home article{padding:18px;border-radius:20px;margin:0}
-#home .overview{margin:14px 0}
-.stats{display:grid;grid-template-columns:1fr 1fr;gap:12px;font-size:13px}
-.stats strong{display:block;font-size:17px;color:#a5ddf1;margin-top:6px}
-#chart{display:flex;align-items:end;justify-content:space-around;min-height:145px;margin-bottom:20px;background:repeating-linear-gradient(0deg,transparent 0 34px,#ffffff09 34px 35px);font-size:12px;color:#bfced8;text-align:center}
-#chart i{display:block;background:linear-gradient(#9cd9eb,#377f99);border-radius:6px;margin:6px auto;width:clamp(14px,5vw,34px)}
-#home .row button,#editor button{flex:1}
-.createPair{margin:18px 0;width:100%}
-#workspace #connectionEditor{scroll-margin-top:42px}
-#connectionEditor progress{width:100%;height:8px;accent-color:#9cd9eb}
-#connectionEditor h2{font-size:24px}
-#connectionEditor nav{grid-template-columns:1fr;gap:12px}
-#connectionEditor nav button,#review button{padding:16px;text-align:left;font-size:16px;overflow-wrap:anywhere}
-#connectionEditor nav b{float:left;margin-right:16px;color:#a5ddf1}
-#connectionEditor nav small{font-weight:400}
-#connectionEditor #editor{display:flex;gap:8px;position:sticky;bottom:74px;background:#242a30;padding:8px 0}
-#review button,#connectionEditor section>button{width:100%;margin:6px 0}
-#workspace:has(#connectionEditor[open]) #connections>:not(#connectionEditor){display:none}
-#workspace #connectionEditor:not([open]){display:none}
-#modal .folderGrid{grid-template-columns:1fr}
-#modal .folderGrid button:before{display:inline-block;background:#efb479;box-shadow:none;margin:0 12px 0 0}
-#modal details,#modal pre,#modal label{background:#242a30;color:#e7f5fc}
-#workspace .locationBox,#workspace #activity .transferCard{background:#1b2229;border-color:#44525b;color:#edf6ff}
-#workspace .panel small,#workspace #presence,#workspace #activity small,#workspace a{color:#adccdb}
-#workspace .panel button:not(.primary){background:#334450;color:#d1effb}
-#workspace #connectionEditor #formTitle{display:block;font-size:20px}
-#workspace #connectionEditor nav button[aria-pressed=true]{outline:2px solid #91d6ef}
-#workspace #connectionEditor section>button,#workspace #connectionEditor nav button{border:1px solid #456070}
-#workspace #connectionEditor #editor{padding-bottom:calc(8px + env(safe-area-inset-bottom))}
-#workspace #activity #deliveryStatus{margin-top:14px}
-#workspace #tabs button:before{display:block;font-size:19px;line-height:1.1;margin-bottom:3px}
-#tabs [data-page=home]:before{content:"▦"}#tabs [data-page=connections]:before{content:"⇄"}#tabs [data-page=send]:before{content:"↗"}#tabs [data-page=activity]:before{content:"◷"}#tabs [data-page=devices]:before{content:"◎"}
-#modal .drivePicker a{display:block;color:#9cd9eb;padding:12px 0;overflow-wrap:anywhere}
-</style></head>
-<body><main id="welcome">
-<article><img src="192.png" width="74" alt=""><h1>Welcome to Relay</h1>
-<p>Sync folders between your device and Google Drive, or send files between your phone and PC.</p>
-<form method="post" action="/auth/login" id="signin"><button class="primary" id="start" disabled>Checking sign-in...</button></form></article>
-<p role="status" id="notice"></p>
-<details id="setup" hidden><summary>Set up Google sign-in</summary>
-<p>For a single session, use a Google Web client ID authorized for this origin.</p><code id="origin"></code>
-<input id="client" placeholder="123456789-example.apps.googleusercontent.com" aria-label="OAuth client ID">
-<button id="save">Save client ID</button>
-<p>For persistent sign-in, configure the Worker with this Google redirect URI.</p><code id="redirect"></code>
-<p><a href="README.md">Setup guide</a></p></details>
-<div class="about"><h2>What you can do</h2><p>Send copies in one direction. Review folder updates before applying them. When files arrive, choose where to save them.</p>
-<h2>Why Relay asks for Drive access</h2><p>Full Drive access lets Relay list, read, create and replace files in existing folders you choose. Private app storage holds the device list and receipts. Device transfers keep copies in Drive.</p>
-<p>Use Chrome on a trusted device. Replacements overwrite existing contents. Try a spare folder first.</p></div><footer>By <a href="https://github.com/shifan-cp">Shifan Cp</a> &middot; <a href="https://github.com/shifan-cp/relay-gdrive-sync#readme">Guide</a><br><a href="/privacy">Privacy policy</a> &middot; <a href="/terms">Terms of use</a> &middot; <a href="https://myaccount.google.com/connections" target="_blank" rel="noopener noreferrer">Manage access</a></footer></main>
-<main hidden id="workspace">
-<header><img src="192.png" width="38" height="38" alt="">Relay<button id="login">Sign out</button></header>
-<div class="row identity"><button id="profileLink" aria-label="Open profile"><b id="initials">R</b><span><strong id="profileTitle"></strong><small id="account"></small><small id="myDevice">This device</small></span></button><button id="switch">Switch account</button></div>
-<div id="tabs" role="group" aria-label="Workspace">
-<button data-page="home">Home</button><button data-page="connections">Pairs</button><button data-page="send">Send</button><button data-page="activity">Activity</button><button data-page="devices">Profile</button></div>
-<section id="home" hidden>
-<h1>Sync overview</h1>
-<article class="overview"><small id="weekTotal"></small><div id="chart"></div>
-<div class="row"><button id="syncAll">Sync all</button><button id="historyLink">History</button></div></article>
-<div class="stats"><article>Network<strong id="network"></strong></article><article>Folder pairs<strong id="pairCount"></strong></article><article>Last sync<strong id="lastRun"></strong></article><article>Next preview<strong id="nextRun"></strong></article></div>
-<button class="primary createPair">＋ Create folder pair</button>
-</section>
-<div role="status" id="status"></div>
-<div id="namePrompt" hidden><button id="nameThis">Name this device</button> <small>Give each phone or computer a unique name to connect them.</small></div>
-<div id="delivery">
-<div id="devices" hidden>
-<h1>Profile</h1>
-<section class="panel">
-<label>Your name<input id="profileName" maxlength="70" autocomplete="name" placeholder="Display name"></label>
-<label>Google account<input id="profileEmail" type="email" readonly></label>
-<small>Use Switch account to change your Google email.</small>
-<select id="pendingNames" hidden aria-label="Pending device names"></select>
-<label>Device name<input id="deviceName" maxlength="55" placeholder="Home PC or Work phone"></label>
-<button class="primary" id="registerDevice">Save profile</button><small id="profileResult" role="status"></small></section>
-<section class="panel">
-<h2>Connection check</h2>
-<small>Check Drive access and this browser before sending. No files are created or changed.</small>
-<button id="checkAccess">Check access</button>
-<ul id="accessResults" role="status" aria-live="polite"></ul>
-</section>
-<section class="panel"><h2>Receive one-time transfers</h2>
-<small>Keep Relay open to see incoming transfers. Choose a device folder when prompted or download through Drive. Open Activity to download later.</small>
-<button id="manageLocal" hidden>Export earlier browser copies</button></section>
-<h2>Other devices</h2><div id="deviceList"></div>
-</div>
-<div id="send">
-<h1>Send a copy</h1>
-<section class="panel">
-<label>1. Sender<select id="source"><option value="">Choose sender type</option><option id="senderName" value="local">This device</option><option value="drive">Google Drive</option></select></label>
-<div id="driveSourceControls" hidden><label>2. Receiver<select id="downloadTarget"><option value="">Choose receiver</option><option id="downloadDevice" value="local">This device</option></select></label></div>
-<div id="sendLocal" hidden>
-<button id="refreshDelivery" style="float:right;padding:4px 10px;font-size:13px">Refresh</button>
-<label>2. Receiver<select id="destination" aria-label="Receiving device or Google Drive"></select></label>
-<small id="presence"></small>
-<input id="newTarget" hidden maxlength="55" placeholder="Receiving device name" aria-label="New receiving device name">
-<div id="sendOptions" hidden>
-<div class="locationBox" id="storageChoice">
-<div id="accountPicker">
-<label><span id="accountLabel">3. Transfer Drive</span><select id="driveAccount"></select></label>
-<form id="connectDrive" action="/auth/drive-login" method="post" target="_blank">
-<button type="submit">Sign in to another Drive</button>
-<button type="button" id="checkDrive" hidden>Check sign-in</button>
-<button type="button" id="disconnectDrive" hidden>Disconnect extra Drive</button>
-</form>
-<small id="driveMessage" role="status"></small>
-</div>
-<h2 id="storagePurpose">Drive folder required</h2>
-<button id="chooseUpload">Choose or create folder</button>
-<p id="uploadPath">No folder selected</p>
-<small id="storageHint"></small>
-</div>
-<label>Files<input type="file" multiple id="sendFiles"></label>
-<button id="chooseSourceFolder">Choose device folder</button>
-<small id="sourceFolderPath"></small><button id="clearSourceFolder" hidden>Remove selection</button>
-<details id="sendFolderLabel"><summary>Select a folder from this device</summary><input aria-label="System folder" type="file" multiple webkitdirectory id="sendFolder"></details>
-<details id="groupOptions"><summary>Phone won’t select a folder?</summary>
-<small>Use Files above to select multiple files. Give them a single destination folder name below. This groups copies without changing originals.</small>
-<input id="fileGroup" placeholder="Optional folder name" aria-label="Group selected files in a folder"></details>
-<button class="primary" id="queueFiles">Send</button>
-<small id="routeHint">Up to 15 GiB per file. Keep this tab open until uploaded.</small>
-</div></div>
-<div id="sendDrive" hidden>
-<p><button id="selectDriveFiles">Select files in Drive</button></p>
-<p id="fileSelection">Choose files from one Drive folder. Existing local files stay untouched.</p>
-<button class="primary" id="downloadFiles" hidden>Choose destination and download</button>
-<button id="fromDrive" class="textButton">Preview a whole folder instead</button>
-</div>
-</section></div>
-<div id="deliveryStatus" role="status"></div>
-</div>
-<div id="connections" hidden>
-<div class="row"><h1>Folder pairs</h1><button id="reloadLinks">Refresh</button></div>
-<button class="primary createPair">＋ Create folder pair</button>
-<div id="invites"></div>
-<div id="jobs" hidden><div id="cards"></div><button id="all" class="primary">Preview selected</button></div>
-<details id="connectionEditor"><summary id="formTitle">New folder pair</summary>
-<div class="row"><small id="stepLabel"></small><button id="reset">Close</button></div><progress id="steps" max="6"></progress>
-<section data-step><h2>Choose sender</h2>
-<nav><button>This device<small>Send to Google Drive or another device</small></button><button>Google Drive<small>Download to this device</small></button></nav>
-<p>One-way copies keep extra files at the receiver. Changed files may be replaced.</p></section>
-<section data-step><h2>Choose receiver</h2><select id="peer" aria-label="Receiver"><option value="">Choose receiver</option><option value="drive">Google Drive</option></select><p id="rightInfo"></p></section>
-<section data-step><h2 id="localTitle">Sender folder</h2><div class="endpoint"><small id="leftName"></small><strong id="local">Choose a folder</strong></div>
-<button id="pick">Choose device folder</button>
-<small id="storageHelp">Choose an existing folder on this device.</small></section>
-<section data-step><h2 id="driveTitle">Google Drive folder</h2>
-<div class="row endpoint" id="driveRow"><div><small>Google Drive</small><strong id="remote">Choose a folder</strong></div><button id="cloud">Browse</button></div>
-<small id="bridgeHint" hidden>Relay keeps a separate sync folder in Drive between runs. On the other device open Pairs, refresh and choose its local folder.</small>
-<div id="bridgeLocation" hidden><p id="bridgePath">Choose where to keep the sync folder</p>
-<button id="chooseBridge">Choose sync parent</button> <button id="resetBridge">Use My Drive</button>
-<small>Choose a private location. A shared parent can expose synced files to others.</small></div>
-</section>
-<section data-step><h2>Schedule</h2><label>Preview changes<select id="interval"><option value="0">Manually</option><option value="15">Every 15 minutes</option><option value="60">Hourly</option><option value="720">Every 12 hours</option><option value="1440">Every 24 hours</option></select></label>
-<p>Scheduled previews run on this device while Relay is open and visible. Review changes before applying them.</p></section>
-<section data-step><h2>Review folder pair</h2><label>Name<input id="name" maxlength="70" placeholder="Folder pair name"></label><div id="review"></div>
-<small>Extra files stay in place. Maximum file size is 15 GiB.</small></section>
-<div id="editor"><button id="backStep">Back</button><button class="primary" id="nextStep">Next</button><button class="primary" id="saveJob">Save pair</button><button id="preview">Preview once</button></div>
-</details></div>
-<div id="activity" hidden><h1>Activity</h1><details open><summary>Sync history</summary><div id="runs"></div></details>
-<details open><summary>Uploads <span id="uploadCount"></span></summary><div id="uploads"></div><div id="outgoing"></div></details>
-<details open><summary>Downloads <span id="downloadCount"></span></summary><div id="driveProgress" role="status"></div><div id="downloads"></div></details>
-<details><summary>Delivery history</summary><div id="deliveryLog"></div></details></div>
-<footer>By <a href="https://github.com/shifan-cp">Shifan Cp</a> &middot; <a href="https://github.com/shifan-cp/relay-gdrive-sync#readme">Guide</a><br><a href="/privacy">Privacy policy</a> &middot; <a href="/terms">Terms of use</a> &middot; <a href="https://myaccount.google.com/connections" target="_blank" rel="noopener noreferrer">Manage access</a></footer></main>
-<dialog id="modal"><h2 id="heading"></h2><div id="body"></div><button id="cancel">Cancel</button><button id="confirm">Apply</button></dialog>
-<script type="module" src="app.mjs"></script></body></html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="author" content="Shifan Cp" />
+    <title>Relay · One-way file transfers</title>
+    <meta name="theme-color" content="#102f32" />
+    <link rel="manifest" href="manifest.webmanifest" />
+    <link rel="icon" href="192.png" />
+    <link rel="stylesheet" href="app.css" />
+  </head>
+  <body>
+    <main id="welcome">
+      <article>
+        <img src="192.png" width="74" alt="" />
+        <h1>Welcome to Relay</h1>
+        <p>Send files between devices or copy folder updates in one direction with Google Drive.</p>
+        <form method="post" action="/auth/login" id="signin">
+          <button class="primary" id="start" disabled>Checking sign-in...</button>
+        </form>
+      </article>
+      <p role="status" id="notice"></p>
+      <details id="setup" hidden>
+        <summary>Set up Google sign-in</summary>
+        <p>For a single session, use a Google Web client ID authorized for this origin.</p>
+        <code id="origin"></code>
+        <input
+          id="client"
+          placeholder="123456789-example.apps.googleusercontent.com"
+          aria-label="OAuth client ID"
+        />
+        <button id="save">Save client ID</button>
+        <p>For persistent sign-in, configure the Worker with this Google redirect URI.</p>
+        <code id="redirect"></code>
+        <p><a href="README.md">Setup guide</a></p>
+      </details>
+      <div class="about">
+        <h2>What you can do</h2>
+        <p>
+          Send copies in one direction. Review folder updates before applying them. When files arrive, choose
+          where to save them.
+        </p>
+        <h2>Why Relay asks for Drive access</h2>
+        <p>
+          Full Drive access lets Relay list, read, create and replace files in existing folders you choose.
+          Private app storage holds the device list and receipts. Device transfers keep copies in Drive.
+        </p>
+        <p>
+          Use Chrome on a trusted device. Replacements overwrite existing contents. Try a spare folder first.
+        </p>
+      </div>
+      <footer>
+        By <a href="https://github.com/shifan-cp">Shifan Cp</a> &middot;
+        <a href="https://github.com/shifan-cp/relay-gdrive-sync#readme">Guide</a><br /><a href="/privacy"
+          >Privacy policy</a
+        >
+        &middot; <a href="/terms">Terms of use</a> &middot;
+        <a href="https://myaccount.google.com/connections" target="_blank" rel="noopener noreferrer"
+          >Manage access</a
+        >
+      </footer>
+    </main>
+    <main hidden id="workspace">
+      <header>
+        <img src="192.png" width="38" height="38" alt="" />Relay<button id="login">Sign out</button>
+      </header>
+      <div class="row identity">
+        <button id="profileLink" aria-label="Open profile">
+          <b id="initials">R</b
+          ><span
+            ><strong id="profileTitle"></strong><small id="account"></small
+            ><small id="myDevice">This device</small></span
+          ></button
+        ><button id="switch">Switch account</button>
+      </div>
+      <div id="tabs" role="group" aria-label="Workspace">
+        <button data-page="home">Home</button><button data-page="connections">Pairs</button
+        ><button data-page="send">Send</button><button data-page="activity">Activity</button
+        ><button data-page="devices">Profile</button>
+      </div>
+      <section id="home" hidden>
+        <h1>Sync overview</h1>
+        <article class="overview">
+          <small id="weekTotal"></small>
+          <div id="chart"></div>
+          <div class="row">
+            <button id="syncAll">Sync all</button><button id="historyLink">History</button>
+          </div>
+        </article>
+        <div class="stats">
+          <article>Network<strong id="network"></strong></article>
+          <article>Folder pairs<strong id="pairCount"></strong></article>
+          <article>Last sync<strong id="lastRun"></strong></article>
+          <article>Next preview<strong id="nextRun"></strong></article>
+        </div>
+        <button class="primary createPair">＋ Create folder pair</button>
+      </section>
+      <div role="status" id="status"></div>
+      <div id="namePrompt" hidden>
+        <button id="nameThis">Name this device</button>
+        <small>Give each phone or computer a unique name to connect them.</small>
+      </div>
+      <div id="delivery">
+        <div id="devices" hidden>
+          <h1>Profile</h1>
+          <section class="panel">
+            <label
+              >Your name<input id="profileName" maxlength="70" autocomplete="name" placeholder="Display name"
+            /></label>
+            <label>Google account<input id="profileEmail" type="email" readonly /></label>
+            <small>Use Switch account to change your Google email.</small>
+            <select id="pendingNames" hidden aria-label="Pending device names"></select>
+            <label
+              >Device name<input id="deviceName" maxlength="55" placeholder="Home PC or Work phone"
+            /></label>
+            <button class="primary" id="registerDevice">Save profile</button
+            ><small id="profileResult" role="status"></small>
+          </section>
+          <section class="panel">
+            <h2>Connection check</h2>
+            <small
+              >Check Drive access and this browser before sending. No files are created or changed.</small
+            >
+            <button id="checkAccess">Check access</button>
+            <ul id="accessResults" role="status" aria-live="polite"></ul>
+          </section>
+          <section class="panel">
+            <h2>Receive one-time transfers</h2>
+            <small
+              >Keep Relay open to see incoming transfers. Choose a device folder when prompted or download
+              through Drive. Open Activity to download later.</small
+            >
+            <button id="manageLocal" hidden>Export earlier browser copies</button>
+          </section>
+          <h2>Other devices</h2>
+          <div id="deviceList"></div>
+        </div>
+        <div id="send">
+          <h1>Send a copy</h1>
+          <section class="panel">
+            <label
+              >1. Sender<select id="source">
+                <option value="">Choose sender type</option>
+                <option id="senderName" value="local">This device</option>
+                <option value="drive">Google Drive</option>
+              </select></label
+            >
+            <div id="driveSourceControls" hidden>
+              <label
+                >2. Receiver<select id="downloadTarget">
+                  <option value="">Choose receiver</option>
+                  <option id="downloadDevice" value="local">This device</option>
+                </select></label
+              >
+            </div>
+            <div id="sendLocal" hidden>
+              <button id="refreshDelivery">Refresh</button>
+              <label
+                >2. Receiver<select id="destination" aria-label="Receiving device or Google Drive"></select
+              ></label>
+              <small id="presence"></small>
+              <input
+                id="newTarget"
+                hidden
+                maxlength="55"
+                placeholder="Receiving device name"
+                aria-label="New receiving device name"
+              />
+              <div id="sendOptions" hidden>
+                <div class="locationBox" id="storageChoice">
+                  <div id="accountPicker">
+                    <label
+                      ><span id="accountLabel">3. Transfer Drive</span
+                      ><select id="driveAccount"></select
+                    ></label>
+                    <form id="connectDrive" action="/auth/drive-login" method="post" target="_blank">
+                      <button type="submit">Sign in to another Drive</button>
+                      <button type="button" id="checkDrive" hidden>Check sign-in</button>
+                      <button type="button" id="disconnectDrive" hidden>Disconnect extra Drive</button>
+                    </form>
+                    <small id="driveMessage" role="status"></small>
+                  </div>
+                  <h2 id="storagePurpose">Drive folder required</h2>
+                  <button id="chooseUpload">Choose Drive folder</button>
+                  <p id="uploadPath">No folder selected</p>
+                  <small id="storageHint"></small>
+                </div>
+                <label>Files<input type="file" multiple id="sendFiles" /></label>
+                <button id="chooseSourceFolder">Choose device folder</button>
+                <small id="sourceFolderPath"></small
+                ><button id="clearSourceFolder" hidden>Remove selection</button>
+                <details id="sendFolderLabel">
+                  <summary>Select a folder from this device</summary>
+                  <input aria-label="System folder" type="file" multiple webkitdirectory id="sendFolder" />
+                </details>
+                <details id="groupOptions">
+                  <summary>Phone won’t select a folder?</summary>
+                  <small>Select multiple files above, then name a folder to group the copies.</small>
+                  <input
+                    id="fileGroup"
+                    placeholder="Optional folder name"
+                    aria-label="Group selected files in a folder"
+                  />
+                </details>
+                <button class="primary" id="queueFiles">Send</button>
+                <small id="routeHint">Up to 15 GiB per file. Keep this tab open until uploaded.</small>
+              </div>
+            </div>
+            <div id="sendDrive" hidden>
+              <p><button id="selectDriveFiles">Select files in Drive</button></p>
+              <p id="fileSelection">
+                Choose files from one Drive folder. Existing local files stay untouched.
+              </p>
+              <button class="primary" id="downloadFiles" hidden>Choose destination and download</button>
+              <button id="fromDrive" class="textButton">Preview a whole folder instead</button>
+            </div>
+          </section>
+        </div>
+        <div id="deliveryStatus" role="status"></div>
+      </div>
+      <div id="connections" hidden>
+        <div class="row">
+          <h1>Folder pairs</h1>
+          <button id="reloadLinks">Refresh</button>
+        </div>
+        <button class="primary createPair">＋ Create folder pair</button>
+        <div id="invites"></div>
+        <div id="jobs" hidden>
+          <div id="cards"></div>
+          <button id="all" class="primary">Preview selected</button>
+        </div>
+        <details id="connectionEditor">
+          <summary id="formTitle">New folder pair</summary>
+          <div class="row"><small id="stepLabel"></small><button id="reset">Close</button></div>
+          <progress id="steps" max="6"></progress>
+          <section data-step>
+            <h2>Choose sender</h2>
+            <nav>
+              <button>This device<small>Send to Google Drive or another device</small></button
+              ><button>Google Drive<small>Download to this device</small></button>
+            </nav>
+            <p>One-way copies keep extra files at the receiver. Changed files may be replaced.</p>
+          </section>
+          <section data-step>
+            <h2>Choose receiver</h2>
+            <select id="peer" aria-label="Receiver">
+              <option value="">Choose receiver</option>
+              <option value="drive">Google Drive</option>
+            </select>
+            <p id="rightInfo"></p>
+          </section>
+          <section data-step>
+            <h2 id="localTitle">Sender folder</h2>
+            <div class="endpoint">
+              <small id="leftName"></small><strong id="local">Choose a folder</strong>
+            </div>
+            <button id="pick">Choose device folder</button>
+            <small id="storageHelp">Choose an existing folder on this device.</small>
+          </section>
+          <section data-step>
+            <h2 id="driveTitle">Google Drive folder</h2>
+            <div class="row endpoint" id="driveRow">
+              <div><small>Google Drive</small><strong id="remote">Choose a folder</strong></div>
+              <button id="cloud">Browse</button>
+            </div>
+            <small id="bridgeHint" hidden
+              >Relay keeps a separate sync folder in Drive between runs. On the other device open Pairs,
+              refresh and choose its local folder.</small
+            >
+            <div id="bridgeLocation" hidden>
+              <p id="bridgePath">Choose where to keep the sync folder</p>
+              <button id="chooseBridge">Choose sync parent</button>
+              <button id="resetBridge">Use My Drive</button>
+              <small>Choose a private location. A shared parent can expose synced files to others.</small>
+            </div>
+          </section>
+          <section data-step>
+            <h2>Schedule</h2>
+            <label
+              >Preview changes<select id="interval">
+                <option value="0">Manually</option>
+                <option value="15">Every 15 minutes</option>
+                <option value="60">Hourly</option>
+                <option value="720">Every 12 hours</option>
+                <option value="1440">Every 24 hours</option>
+              </select></label
+            >
+            <p>
+              Scheduled previews run on this device while Relay is open and visible. Review changes before
+              applying them.
+            </p>
+          </section>
+          <section data-step>
+            <h2>Review folder pair</h2>
+            <label>Name<input id="name" maxlength="70" placeholder="Folder pair name" /></label>
+            <div id="review"></div>
+            <small>Extra files stay in place. Maximum file size is 15 GiB.</small>
+          </section>
+          <div id="editor">
+            <button id="backStep">Back</button><button class="primary" id="nextStep">Next</button
+            ><button class="primary" id="saveJob">Save pair</button><button id="preview">Preview once</button>
+          </div>
+        </details>
+      </div>
+      <div id="activity" hidden>
+        <div class="row">
+          <h1>Activity</h1>
+          <button id="refreshActivity">Refresh</button>
+        </div>
+        <details open>
+          <summary>Sync history</summary>
+          <div id="runs"></div>
+        </details>
+        <details open>
+          <summary>Uploads <span id="uploadCount"></span></summary>
+          <div id="uploads"></div>
+          <div id="outgoing"></div>
+        </details>
+        <details open>
+          <summary>Downloads <span id="downloadCount"></span></summary>
+          <div id="driveProgress" role="status"></div>
+          <div id="downloads"></div>
+        </details>
+        <details>
+          <summary>Delivery history</summary>
+          <div id="deliveryLog"></div>
+        </details>
+      </div>
+      <footer>
+        By <a href="https://github.com/shifan-cp">Shifan Cp</a> &middot;
+        <a href="https://github.com/shifan-cp/relay-gdrive-sync#readme">Guide</a><br /><a href="/privacy"
+          >Privacy policy</a
+        >
+        &middot; <a href="/terms">Terms of use</a> &middot;
+        <a href="https://myaccount.google.com/connections" target="_blank" rel="noopener noreferrer"
+          >Manage access</a
+        >
+      </footer>
+    </main>
+    <dialog id="modal">
+      <h2 id="heading"></h2>
+      <div id="body"></div>
+      <button id="cancel">Cancel</button><button id="confirm">Apply</button>
+    </dialog>
+    <script type="module" src="app.mjs"></script>
+  </body>
+</html>
