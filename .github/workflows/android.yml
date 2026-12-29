@@ -49,9 +49,21 @@ jobs:
           adb install "$RUNNER_TEMP/app.apk"
           adb shell input keyevent 82
           adb shell am start -W -n io.github.shifancp.relay/.MainActivity
-          sleep 3
-          adb shell uiautomator dump /sdcard/relay.xml
-          adb shell cat /sdcard/relay.xml | grep -q 'Choose file'
+          for attempt in {1..6}; do
+            sleep 2
+            adb shell uiautomator dump /sdcard/relay.xml || continue
+            adb shell cat /sdcard/relay.xml > "$RUNNER_TEMP/relay.xml"
+            if grep -q 'Sign in with Google' "$RUNNER_TEMP/relay.xml"; then break; fi
+            adb shell input keyevent 82
+          done
+          grep -q 'Sign in with Google' "$RUNNER_TEMP/relay.xml"
+          if ! grep -q 'Choose file' "$RUNNER_TEMP/relay.xml"; then
+            adb shell input swipe 450 1250 450 420 400
+            sleep 1
+            adb shell uiautomator dump /sdcard/relay.xml
+            adb shell cat /sdcard/relay.xml > "$RUNNER_TEMP/relay.xml"
+          fi
+          grep -q 'Choose file' "$RUNNER_TEMP/relay.xml"
           adb shell pidof io.github.shifancp.relay
       - name: Exercise native account selection and interrupted Drive upload
         run: |
@@ -60,5 +72,6 @@ jobs:
           grep -q RELAY_TRANSFER_PASSED "$RUNNER_TEMP/result"
       - if: failure()
         run: |
+          grep -o 'text="[^"]*"' "$RUNNER_TEMP/relay.xml" | head -40 || true
           tail -30 "$RUNNER_TEMP/emulator.log" || true
           timeout 10 adb logcat -d -s AndroidRuntime:E RelayTest:E || true
