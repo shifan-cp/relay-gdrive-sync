@@ -3,6 +3,13 @@ export const limit = limitGiB * 1024 ** 3
 export const chunk = 8 * 1024 ** 2
 export const limitLabel = limitGiB + ' GiB'
 
+export function batchBytes(items) {
+  const bytes = items.reduce((sum, item) => sum + item.file.size, 0)
+  if (bytes > limit)
+    throw Error('Send up to ' + limitLabel + ' at a time. Split these files into smaller batches.')
+  return bytes
+}
+
 // Drive may omit the limit for accounts without a fixed quota.
 export async function checkDriveSpace(request, bytes) {
   if (bytes <= chunk) return

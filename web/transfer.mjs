@@ -1,4 +1,4 @@
-import { checkDriveSpace, limitLabel } from './limits.mjs'
+import { batchBytes, checkDriveSpace, limitLabel } from './limits.mjs'
 import { sourceMetadata, byteRate, chunk, driveDownload, fileDigest, limit, presence, uploadChunks, uploadQueue, uploadRanges } from './queue.mjs'
 import { parallel } from './jobs.mjs'
 import { staging } from './staging.mjs'
@@ -1182,9 +1182,7 @@ export function transfers({
         if (!changed.length) return status('No new file versions to send.')
         items=changed
       }
-      const bytes = items.reduce((sum, item) => sum + item.file.size, 0)
-      if (temporary && bytes > limit)
-        throw Error('Temporary storage holds up to ' + limitLabel + ' per account. Use personal Drive.')
+      const bytes = batchBytes(items)
       if (!temporary) await checkDriveSpace(location.client?.request || request, bytes)
       const job = queue.add({
         temporary,

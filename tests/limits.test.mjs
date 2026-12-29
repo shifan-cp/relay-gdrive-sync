@@ -1,10 +1,14 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { checkDriveSpace, chunk, limit, limitGiB, limitLabel } from '../web/limits.mjs'
+import { batchBytes, checkDriveSpace, chunk, limit, limitGiB, limitLabel } from '../web/limits.mjs'
 
 const read = path => readFileSync(new URL('../' + path, import.meta.url), 'utf8')
 assert.ok(read('android/Transfer.java').includes('LIMIT_GIB = ' + limitGiB + ';'))
 assert.equal(read('web/index.html').split(limitLabel).length, 3)
+const batch = (...sizes) => sizes.map(size => ({ file: { size } }))
+assert.equal(batchBytes(batch(limit - 1, 1)), limit)
+assert.throws(() => batchBytes(batch(limit - 1, 2)), /100 GiB/)
+assert.equal(batchBytes(batch(limit)), limit)
 const quota = (capacity, usage) => async () => ({ storageQuota: { limit: capacity, usage } })
 await checkDriveSpace(quota(String(limit + 1), '1'), limit)
 await assert.rejects(checkDriveSpace(quota(String(limit), '1'), limit), /Not enough space/)

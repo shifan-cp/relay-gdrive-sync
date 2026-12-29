@@ -12,13 +12,13 @@ Relay uses your Google Drive to carry files between devices. Once the upload fin
 
 | Send once | Repeat a transfer | Check delivery |
 | --- | --- | --- |
-| Send files up to **100 GiB each** to a device or Drive. | Save a folder pair and preview changes before copying. | See which files are waiting and which Relay has verified. |
+| Send up to **100 GiB at a time** to a device or Drive. | Save a folder pair and preview changes before copying. | See which files are waiting and which Relay has verified. |
 
 **Try it with [two sample files](./docs/walkthrough/).** Send the packing list and weekend plan together, then check **Activity** on your phone for both files.
 
 ## Large transfers in 0.5.0
 
-Update both devices before sending files over 15 GiB. Each file can be up to **100 GiB** (107,374,182,400 bytes). Personal Drive sends use the selected account's available space. Temporary storage allows **100 GiB total per account**, including earlier transfers still within the 72-hour window.
+Update both devices before sending files over 15 GiB. Each **Send** on the web or Android accepts up to **100 GiB combined** (107,374,182,400 bytes). For example, send 60 GiB and 40 GiB together, or split 60 GiB and 50 GiB into separate sends. With **Sync changes only**, only changed files count toward the batch. Folder-pair copying has a separate 100 GiB per-file limit. Personal Drive sends use the selected account's available space. Temporary storage allows **100 GiB total per account**, including earlier transfers still within the 72-hour window.
 
 Relay checks available Drive space before large sends when Google reports a quota. Other uploads can still use that space. Keep the browser tab or Android service running so Relay can retry interrupted chunks. Closing the app can require starting over.
 
@@ -38,7 +38,7 @@ Relay checks available Drive space before large sends when Google reports a quot
 
 **PC → Android** · Sign in on Android and refresh the inbox to register the phone. In **Send** on PC, choose the matching Android ID and storage option, then **Send a whole folder** or select files and send. Tap **Receive from PC** on the phone and choose a parent folder for all waiting transfers. Use a private folder.
 
-**Sync changes only** · Select one folder on either device, choose its peer, enable this option and send. Receive into the parent folder on the other device. Repeat in either direction to send versions that have not been exchanged in sync mode. Relay compares paths and content hashes against the private transfer history. Conflicts create separate files. Deletions stay local. To restore previously sent files, send without this option. Empty directories are omitted. Android folder sends require nonempty files up to 100 GiB each.
+**Sync changes only** · Select one folder on either device, choose its peer, enable this option and send. Receive into the parent folder on the other device. Repeat in either direction to send versions that have not been exchanged in sync mode. Relay compares paths and content hashes against the private transfer history. Conflicts create separate files. Deletions stay local. To restore previously sent files, send without this option. Empty directories are omitted. Android folder sends require nonempty files with known sizes.
 
 **Windows** · The unsigned per-user installer installs a launcher and an Edge app shortcut. The launcher restores its own window to at least 480 × 560 where the screen allows. Choose launch at sign-in during setup, then **Automatic downloads** in Relay and grant persistent folder access. Keep the app open. If access expires, sign in again or choose the folder again. Rerun setup to remove the shortcuts. Run windows/build.ps1 to compile the setup and launcher with the multi-size Relay icon.
 

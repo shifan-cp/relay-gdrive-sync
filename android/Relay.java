@@ -335,6 +335,7 @@ final class Relay {
         }
         long total=0,done=0;
         for(Entry e:files.values())total+=e.size;
+        if(total>Transfer.MAX_BYTES)throw new Problem("Send up to " + Transfer.LIMIT_LABEL + " at a time. Split this folder into smaller batches.");
         transferTotal=total;
         for(Map.Entry<String,Entry> item:files.entrySet()){
             check(stop);
