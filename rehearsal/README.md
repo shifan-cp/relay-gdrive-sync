@@ -1,16 +1,14 @@
-# Relay recording rehearsal
+# Relay walkthrough
 
-Copy the Send and Sync folders outside the repository. Use disposable copies and a private test Drive. Open Relay in two browser profiles or on two devices. Keep both tabs open during transfers.
+Use disposable copies of [Send](./Send) and [Sync](./Sync) outside the repository. Use a private Drive folder and two devices or separate browser profiles. Keep credentials, authorization codes and personal files out of recordings.
 
-1. Show the public home page and privacy link, then sign in with a test account. Record the full English consent screen and any unverified-app warning. Keep passwords, tokens and authorization codes out of the video.
-2. Use the same primary Google account on both devices. Under Profile save distinct names such as Laptop and Phone. On Phone add an empty receiving folder separate from Sync. If the system picker is unavailable, use Relay folders and export received copies before clearing site data.
-3. Run Profile → Check access on each device. Both Drive and private device records should report read access. These checks do not test writes. Refresh on Laptop and show that Phone appears. Explain that Relay stores device registrations, folder listings and receipts in private app data.
-4. On Laptop choose Send → Google Drive. Create a private folder named Demo uploads and send packing-list.txt. Select Google Drive as the source, download the file to a fresh local folder and open it. The original should remain in Drive.
-5. Close Relay on Phone. From Laptop select Phone and its receiving folder. Choose a separate private Drive folder for temporary storage and send the entire Send folder. Show the waiting transfer and its temporary subfolder in Drive. Reopen Relay on Phone, approve folder access if requested and refresh. Verify both files including Plans/saturday.txt. Refresh Laptop and Drive to show the receipt and disappearance of the temporary subfolder. The selected parent should remain.
-6. On Home choose Create folder pair → To right folder. Leave deletions off. Choose the copied Sync folder on the left and a new empty Google Drive folder on the right. Leave previews manual, review and save. Under Pairs preview and apply. Change to both ways, upload a different plain text file to that Drive folder using Drive itself, then preview and apply again. Verify it appears locally. Show Activity and the Home chart.
-7. For the second authorization flow, use Sign in to another Drive. Record consent, show the selected email and send a sample directly to a folder in that Drive. For temporary storage on that account, connect it on both devices.
-
-If a check fails, pause the recording. Check the selected account and folder permissions before retrying. Use fresh folders for a second take to avoid duplicate names.
+1. Show the welcome page and privacy link. Sign in with the same primary Google test account on both devices. Show the consent screen without recording passwords.
+2. Save **Laptop** and **Phone** in Profile. Run **Check access** on each. These checks test reads. The next step tests a write.
+3. On Laptop, open **Send** and choose **This device → Google Drive**. Upload **packing-list.txt** to a new private folder. Reverse the route and download the file into a different local folder. Check that the Drive original remains.
+4. Close Relay on Phone. On Laptop choose **This device → Phone**, choose a private transfer folder in Drive and send the entire **Send** folder. Show **Uploaded** in Activity.
+5. Reopen Relay on Phone. Select **Later**, then **Activity → Downloads → Download files**. Use the system folder picker or open both Drive links. Check **packing-list.txt** and **Plans/saturday.txt** before confirming any manual download. Show the receipt on Laptop and the retained copies in Drive.
+6. On Laptop, create a one-way pair from the copied **Sync** folder to a separate Drive folder. Add an unrelated file in Drive. Preview and apply the pair. Verify **meeting.txt** arrived and the unrelated file stayed in place.
+7. Optionally connect an additional Drive account on both devices. Repeat the device transfer with that account selected for storage.
 
 ## Local regression tests
 

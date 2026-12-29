@@ -64,18 +64,18 @@ tab('connections')
 await wait()
 for(let i=0;i<2;i++){
  document.querySelector('#connections .createPair').click()
+ document.querySelector('nav button').click()
  $('nextStep').click()
  assert.equal($('stepLabel').textContent,'Step 2 of 6')
- window.showDirectoryPicker=async()=>new class {name='Photos';kind='directory';values(){return []}}()
- $('pick').click()
- await wait()
- $('confirm').click()
- await wait()
- $('nextStep').click()
- $('name').value='Photos '+i
  $('peer').value='other'
  $('peer').onchange()
  $('nextStep').click()
+ window.showDirectoryPicker=async()=>new class {name='Photos';kind='directory';values(){return []}}()
+ $('pick').click()
+ await wait()
+ await wait()
+ $('nextStep').click()
+ $('name').value='Photos '+i
  $('nextStep').click()
  await wait()
  assert.match($('status').textContent,/Choose a Drive folder/)
@@ -110,17 +110,27 @@ await wait()
 assert.equal(folders[0].appProperties.flow,'1')
 assert.equal(folders[1].appProperties.flow,'0')
 assert.equal(folders[0].appProperties.erase,'no')
-document.querySelector('#cards .deleteOption input').click()
-await wait()
-assert.equal(folders[0].appProperties.erase,'yes')
+assert.equal(document.querySelector('#cards .deleteOption input'),null)
 tab('send')
+assert.equal($('source').value,'')
+assert($('sendLocal').hidden&&$('sendDrive').hidden)
+$('source').value='local'
+$('source').onchange()
+assert($('sendOptions').hidden)
 $('destination').value='drive'
 $('destination').onchange()
-assert.equal($('chooseUpload').hidden,false)
+assert(!$('sendOptions').hidden)
+$('source').value='drive'
+$('source').onchange()
+assert($('sendDrive').hidden)
+$('downloadTarget').value='local'
+$('downloadTarget').onchange()
+assert(!$('sendDrive').hidden)
+assert($('sendDrive').contains($('accountPicker')))
 $('fromDrive').click()
 assert.equal($('connections').hidden,false)
 assert.equal(document.querySelectorAll('nav button')[1].getAttribute('aria-pressed'),'true')
-assert.equal($('deletes').checked,false)
+assert.equal($('deletes'),null)
 console.log('UI check passed: device registration, two connections, isolated settings, Drive send/download')
 const baseFetch=globalThis.fetch
 const folderType='application/vnd.google-apps.folder'
@@ -151,7 +161,6 @@ globalThis.fetch=async input=>{
 }
 $('pick').click()
 await wait()
-$('confirm').click()
 await wait()
 $('cloud').click()
 await wait()
@@ -207,6 +216,10 @@ globalThis.fetch=async(input,opts={})=>{
  return Response.json({files:[]})
 }
 tab('send')
+$('source').value='local'
+$('source').onchange()
+$('destination').value='drive'
+$('destination').onchange()
 $('chooseUpload').click()
 await wait()
 const click=async text=>{
@@ -306,11 +319,22 @@ const dir={async getFileHandle(name,options){
  if(!saved&&!options?.create)throw new DOMException('missing','NotFoundError')
  return {getFile:async()=>saved,createWritable:async()=>({write:async b=>{saved=b},close:async()=>{}})}
 }}
-let running=false
-const init=transfers({api:'https://www.googleapis.com/drive/v3/files',request,store:async()=>({id:'other',folder:dir}),active:()=>!running,onDevices:()=>{},resetDriveFiles:()=>{},run:async fn=>{running=true;try{await fn()}finally{running=false}}})
+let offered=0,running=false
+const init=transfers({offerDownload:async()=>++offered>1?dir:null,checkInbox:async()=>{},api:'https://www.googleapis.com/drive/v3/files',request,store:async()=>({id:'other',folder:dir}),active:()=>!running,onDevices:()=>{},resetDriveFiles:()=>{},run:async fn=>{running=true;try{await fn()}finally{running=false}}})
 await init('self',{emailAddress:'sample@example.test'})
 await wait()
 init.attach(extra,true)
 await wait()
-assert.deepEqual(order,['extra download','main receipt','extra remove','extra trash'],$ ('deliveryStatus').textContent)
-console.log('Receiver verified download, primary receipt, secondary file removal and folder cleanup')
+assert.deepEqual(order,[])
+assert.equal($('downloadCount').textContent,'1 waiting')
+$('refreshDelivery').click()
+await wait()
+assert.equal(offered,1)
+document.querySelector('#downloads button').click()
+await wait()
+assert.deepEqual(order,['extra download','main receipt'],$ ('deliveryStatus').textContent)
+$('refreshDelivery').click()
+await wait()
+assert.equal($('downloadCount').textContent,'0 waiting')
+assert.deepEqual(order,['extra download','main receipt'])
+console.log('Receiver deferred, chose a folder and saved once with Drive copies retained')

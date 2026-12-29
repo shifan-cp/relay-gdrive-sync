@@ -1,5 +1,5 @@
 import {transfers,deliver} from './transfer.mjs'
-import {fileDigest,downloadChunks,limit} from './queue.mjs'
+import {fileDigest,driveDownload,uploadChunks,chunk,limit} from './queue.mjs'
 import {mobileFolders} from './mobile.mjs'
 import {driveQuery,canCreateIn,newDriveFolder} from './folders.mjs'
 import {parallel,independent,separateInbox} from './jobs.mjs'
@@ -32,7 +32,8 @@ async function run(fn){
  try{await fn()}catch(e){say(e.name==='AbortError'?'Cancelled.':'Stopped. '+e.message)}
  finally{busy=false;controls.forEach(b=>b.disabled=false)}
 }
-function ask(title,content,label){
+function ask(title,content,label,cancel='Cancel'){
+ $('cancel').textContent=cancel
  $('heading').textContent=title
  $('body').replaceChildren(content)
  $('confirm').textContent=label||''
@@ -70,7 +71,7 @@ async function showWorkspace(){
  $('fileSelection').textContent='Choose files from one Drive folder. Existing local files stay untouched.'
  $('driveProgress').textContent=''
  $('invites').replaceChildren()
- $('source').value='local'
+ $('source').value=''
  $('source').onchange()
  runs=await storage(['runs',account.permissionId])||[]
  page('home')
@@ -85,7 +86,8 @@ async function showWorkspace(){
  await initDelivery(account.permissionId,account)
  $('connectDrive').hidden=!persistent
  if(persistent)await attachDrive(false)
- say(window.showDirectoryPicker?'':unsupported)
+ $('manageLocal').hidden=!await localFolders.legacyRoot().catch(()=>null)
+ say(localFolders.available()?'':unsupported)
 }
 async function renew(){
  const response=await fetch('/auth/token',{method:'POST',cache:'no-store'})
@@ -181,34 +183,25 @@ async function initialize(){
   }}).requestAccessToken()
  }
 }
-const unsupported='Use Relay folders for writable storage in this browser. Export important files under Profile.'
+const unsupported='Use Send to download through Google Drive. Folder pairs require a browser with device folder access.'
 const localFolders=mobileFolders(ask,()=>account.permissionId)
-$('preferRelay').checked=!window.showDirectoryPicker||localStorage.getItem('relay:preferFolders')==='yes'
-$('preferRelay').disabled=!window.showDirectoryPicker
-$('preferRelay').onchange=()=>localStorage.setItem('relay:preferFolders',$('preferRelay').checked?'yes':'no')
+$('chooseSourceFolder').hidden=!localFolders.available()
 $('manageLocal').onclick=()=>run(localFolders.manage)
 $('sendFolderLabel').hidden=!('webkitdirectory' in $('sendFolder'))
-function chooseLeft(browser){
- return run(async()=>{
-  phone=await (browser?localFolders.browser():localFolders.device())
-  $('local').textContent=(browser?'Relay folders':'Device')+' / '+phone.name
-  say('')
- })
-}
-$('pick').onclick=()=>chooseLeft(false)
-$('browserPick').onclick=()=>chooseLeft(true)
-$('pick').hidden=!window.showDirectoryPicker
-if(!window.showDirectoryPicker)$('storageHelp').prepend('This browser cannot open writable device folders. Use Send for direct file uploads. ')
+$('pick').onclick=()=>run(async()=>{
+ phone=await localFolders.pick(mode===1?'readwrite':'read')
+ $('local').textContent='Device / '+phone.name
+ say('')
+})
+$('pick').hidden=!localFolders.available()
+if(!localFolders.available())$('storageHelp').textContent=unsupported
 const buttons=[...document.querySelectorAll('nav button')]
 buttons.forEach((b,i)=>b.onclick=()=>{
  mode=i
  buttons.forEach(x=>x.setAttribute('aria-pressed',x===b))
- $('hint').textContent=$('deletes').checked
-  ?['Remove destination-only files on the right.','Remove destination-only files on the left.','After the first merge, sync deletions in both directions.'][i]
-  :i===2?'Merge missing files on both sides. Conflicting edits require review.':'Keep extra files at the destination. Changed files may be replaced.'
+ $('peer').value=i===1||editing?'drive':''
+ updateReceivers()
 })
-$('deletes').onchange=()=>buttons[mode].onclick()
-buttons[0].click()
 let refreshing
 async function request(url,options={},binary=false){
  if(persistent&&Date.now()>=expires&&!await (refreshing??=renew().finally(()=>{refreshing=null})))throw Error('Sign in again.')
@@ -220,11 +213,15 @@ async function driveRequest(access,url,options={},binary=false,expire){
  if(binary==='upload'&&[308,404,410].includes(r.status))return r
  if(r.status===401)expire()
  if(!r.ok)throw Object.assign(Error(r.status===401?'Reconnect Google by reloading.':(await r.json().catch(()=>null))?.error?.message||'Drive error '+r.status),{retry:r.status===429||r.status>=500})
+ if(options.headers?.Range&&r.status!==206){
+  await r.body?.cancel()
+  throw Error('Drive did not honor the requested byte range.')
+ }
  if(binary==='upload')return r
- if(r.status===204||options.method==='DELETE')return null
+ if(r.status===204)return null
  return binary?r.blob():r.json()
 }
-const pickerFields='id,name,mimeType,appProperties,shared,owners(displayName,emailAddress),capabilities(canAddChildren,canDownload)'
+const pickerFields='id,name,webContentLink,mimeType,appProperties,shared,owners(displayName,emailAddress),capabilities(canAddChildren,canDownload)'
 async function list(id,folders=false,picker=false,starred=false,send=request){
  let pageToken='',all=[]
  do{
@@ -240,9 +237,18 @@ async function list(id,folders=false,picker=false,starred=false,send=request){
 let driveFiles=[]
 $('source').onchange=()=>{
  const direct=$('source').value==='drive'
- $(direct?'driveSourceControls':'storageChoice').prepend($('accountPicker'))
- $('sendLocal').hidden=direct
- $('sendDrive').hidden=!direct
+ $('destination').value=''
+ $('destination').onchange?.()
+ $('downloadTarget').value=''
+ $('driveSourceControls').hidden=!direct
+ $('sendLocal').hidden=$('source').value!=='local'
+ $('sendDrive').hidden=true
+ resetDriveFiles()
+ $(direct?'sendDrive':'storageChoice').prepend($('accountPicker'))
+}
+$('downloadTarget').onchange=()=>{
+ $('sendDrive').hidden=!$('downloadTarget').value
+ $('accountLabel').textContent='3. Source Drive'
 }
 async function browseDrive(files=false,allowRoot=false,readOnly=false,client=null){
  const send=client?.request||request
@@ -342,7 +348,13 @@ $('selectDriveFiles').onclick=()=>run(async()=>{
  $('downloadFiles').hidden=!chosen.length
 })
 $('downloadFiles').onclick=()=>run(async()=>{
- const dir=await localFolders.pick()
+ let dir
+ if(localFolders.available()){
+  try{dir=await localFolders.pick()}
+  catch(e){if(e.name==='AbortError')return}
+ }
+ if(!dir)dir=await localFolders.downloads(driveFiles)
+ if(!dir)return
  page('activity')
  await navigator.locks.request('relay-sync',async()=>{
   const progress=$('driveProgress'),failed=[]
@@ -353,9 +365,9 @@ $('downloadFiles').onclick=()=>run(async()=>{
    try{
     if(/[\\/]/.test(f.name))throw Error('Rename the file in Drive first.')
     await deliver({...f,appProperties:{kind:'parcel',target:'local',protocol:'relay-transfer-1',digest:f.sha256Checksum}},dir,{
-     device:'local',hash:fileDigest,confirm:async()=>{},remove:async()=>{},
-     download:()=>downloadChunks(f,{},(start,end)=>(f.client?.request||request)(api+'/'+f.id+'?alt=media',{headers:{Range:'bytes='+start+'-'+end}},true),
-      bytes=>{progress.textContent=label+' · '+Math.round(bytes*100/Number(f.size))+'%'},signal)
+     device:'local',hash:fileDigest,confirm:async()=>{},
+     pending:f,...driveDownload(f,api+'/'+f.id+'?alt=media',f.client?.request||request,
+      bytes=>{progress.textContent=label+' - '+Math.round(bytes*100/Number(f.size))+'%'},signal)
     })
    }catch(e){failed.push(f.name+' — '+(e.conflict?'A different local file exists. Choose another folder.':e.message))}
   }
@@ -382,11 +394,13 @@ async function driveParent(root,item,send=request){
  return parent
 }
 const dict=()=>Object.create(null)
-async function hash(blob){
- if(blob.size>64*1024*1024)throw Error('File exceeds 64 MiB.')
- return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await blob.arrayBuffer())),x=>x.toString(16).padStart(2,'0')).join('')
+const remoteFile=(f,report)=>driveDownload(f,api+'/'+f.id+'?alt=media',request,report)
+async function currentHash(f,progress){
+ if(!f.id)return fileDigest(await f.handle.getFile(),undefined,progress)
+ if(!Number.isSafeInteger(Number(f.size)))throw Error('Drive file size unavailable for '+f.name)
+ if(Number(f.size)>chunk)return remoteFile(f).stream()
+ return fileDigest(await request(api+'/'+f.id+'?alt=media',{},true))
 }
-const read=f=>f.id?request(api+'/'+f.id+'?alt=media',{},true):f.handle.getFile()
 async function scan({phone,drive},say){
  const left=dict(),right=dict(),dirs=new Map([['',drive.id]]),types=new Map()
  function check(path,isDir){
@@ -411,10 +425,13 @@ async function scan({phone,drive},say){
  await walk(cloud?f.id:f.handle,path+'/',cloud)
  }else{
  if(cloud&&f.mimeType.startsWith('application/vnd.google-apps.'))throw Error('Unsupported Google document or shortcut at '+path)
- if(Number(f.size)>64*1024*1024)throw Error('Over 64 MiB at '+path)
+ if(cloud&&!Number.isSafeInteger(Number(f.size)))throw Error('Drive file size unavailable at '+path)
+ if(Number(f.size)>limit)throw Error('Over 15 GiB at '+path)
  say('Checking '+path)
  // Drive supplies a digest for stored binary files. Recheck actual bytes in apply.
- f.hash=cloud&&/^[a-f0-9]{64}$/.test(f.sha256Checksum)?f.sha256Checksum:await hash(await read(f))
+ f.hash=cloud&&/^[a-f0-9]{64}$/.test(f.sha256Checksum)?f.sha256Checksum:await currentHash(f,(done,size)=>{
+  if(size>chunk)say('Checking '+path+' - '+Math.floor(100*done/size)+'%')
+ })
  ;(cloud?right:left)[path]=f
  }
  }
@@ -426,13 +443,16 @@ async function scan({phone,drive},say){
  return {left,right,dirs}
 }
 const json=data=>({headers:{'Content-Type':'application/json'},body:JSON.stringify(data)})
-async function apply({path,toDrive},{left,right,dirs},{phone,drive}){
+async function apply({path,toDrive},{left,right,dirs},{phone,drive},report){
  const [src,dst]=toDrive?[left[path],right[path]]:[right[path],left[path]]
  const parts=path.split('/'),name=parts.pop()
- const blob=src&&await read(src)
- if((src&&await hash(blob)!==src.hash)||(dst&&await hash(await read(dst))!==dst.hash))throw Error('File changed at '+path)
+ if(!src)throw Error('Source file unavailable: '+path)
+ const streaming=!toDrive&&Number(src.size)>chunk
+ const blob=toDrive?await src.handle.getFile():streaming?null:await request(api+'/'+src.id+'?alt=media',{},true)
+ const size=toDrive?blob.size:Number(src.size)
+ const update=bytes=>report(path+' - '+Math.round(bytes*100/size)+'%')
+ if((blob&&await fileDigest(blob)!==src.hash)||(dst&&await currentHash(dst)!==dst.hash))throw Error('File changed at '+path)
  if(toDrive){
- if(!src)return request(api+'/'+dst.id,{method:'PATCH',...json({trashed:true})})
  let prefix='',parent=drive.id
  for(const part of parts){
  prefix+=part+'/'
@@ -440,14 +460,33 @@ async function apply({path,toDrive},{left,right,dirs},{phone,drive}){
  parent=dirs.get(prefix)
  }
  const url=api.replace('/drive/','/upload/drive/')
+ if(size>chunk){
+  const signal=new AbortController().signal
+  const state={}
+  const open=()=>request(url+(dst?'/'+dst.id:'')+'?uploadType=resumable&fields=id,sha256Checksum',{
+   method:dst?'PATCH':'POST',signal:AbortSignal.timeout(180000),
+   headers:{'Content-Type':'application/json','X-Upload-Content-Type':'application/octet-stream','X-Upload-Content-Length':String(size)},
+   body:JSON.stringify(dst?{}:{name,parents:[parent]})
+  },'upload')
+  const put=(url,options,type)=>request(url,{...options,signal:AbortSignal.timeout(180000)},type)
+  for(let attempt=0;;attempt++){
+   try{
+    const result=await uploadChunks(state,blob,open,put,update,signal)
+    if(!result.id||result.sha256Checksum!==src.hash)throw Error('Upload verification failed at '+path)
+    return
+   }catch(error){
+    if(attempt>=5||!(error.retry||error instanceof TypeError||error.name==='TimeoutError'))throw error
+    await new Promise(resolve=>setTimeout(resolve,1000*2**attempt))
+   }
+  }
+ }
  if(dst)return request(url+'/'+dst.id+'?uploadType=media',{method:'PATCH',body:blob,headers:{'Content-Type':'application/octet-stream'}})
  const boundary=crypto.randomUUID()
  const body=new Blob(['--'+boundary+'\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n',JSON.stringify({name,parents:[parent]}),'\r\n--'+boundary+'\r\nContent-Type: application/octet-stream\r\n\r\n',blob,'\r\n--'+boundary+'--\r\n'])
  return request(url+'?uploadType=multipart',{method:'POST',body,headers:{'Content-Type':'multipart/related; boundary='+boundary}})
  }
  let dir=phone
- for(const part of parts)dir=await dir.getDirectoryHandle(part,{create:!!src})
- if(!src)return dir.removeEntry(name)
+ for(const part of parts)dir=await dir.getDirectoryHandle(part,{create:true})
  if(!dst){
  try{await dir.getFileHandle(name);throw Error('File appeared at '+path)}
  catch(e){if(e.name!=='NotFoundError')throw e}
@@ -455,7 +494,10 @@ async function apply({path,toDrive},{left,right,dirs},{phone,drive}){
  const handle=dst?.handle||await dir.getFileHandle(name,{create:true})
  const writer=await handle.createWritable()
  try{
-  await writer.write(blob)
+  if(streaming){
+   if(await remoteFile(src,update).stream(writer)!==src.hash)throw Error('File changed at '+path)
+   if(dst&&await currentHash(dst)!==dst.hash)throw Error('File changed at '+path)
+  }else await writer.write(blob)
   await writer.close()
  }catch(error){
   try{await writer.abort()}catch{}
@@ -474,14 +516,17 @@ function showStep(n){
  $('nextStep').hidden=n===5
  $('saveJob').hidden=n!==5
  $('preview').hidden=n!==5||$('peer').value!=='drive'
- if(n===1)$('leftName').textContent=localName()
- if(n===2)changePeer()
+ if(n===1)updateReceivers()
+ if(n===2)$('leftName').textContent=localName()
+ $('localTitle').textContent=mode===1?'Receiver folder':'Sender folder'
+ $('driveTitle').textContent=mode===1?'Source Drive folder':$('peer').value==='drive'?'Destination Drive folder':'Transfer Drive folder'
  if(n===5){
   const right=$('peer').value==='drive'?$('remote').textContent:deviceLabel($('peer').value)+' via '+$('bridgePath').textContent
   $('review').replaceChildren()
-  const rows=[['Direction',['To right','To left','Two-way'][mode]+($('deletes').checked?' · Deletions on':' · Deletions off'),0],
-   ['Left',localName()+' · '+$('local').textContent,1],['Account',$('rightInfo').textContent,2],
-   ['Right',right,3],['Preview',$('interval').selectedOptions[0].text,4]]
+  const local=localName()+' / '+$('local').textContent
+  const rows=[['Sender',mode===1?'Google Drive':localName(),0],
+   ['Receiver',mode===1?localName():$('peer').value==='drive'?'Google Drive':deviceLabel($('peer').value),1],
+   ['Device folder',local,2],['Google Drive',right,3],['Preview',$('interval').selectedOptions[0].text,4]]
   for(const [key,value,index] of rows){
    const button=document.createElement('button')
    button.textContent=key+' · '+value
@@ -493,7 +538,9 @@ function showStep(n){
  if($('connectionEditor').open)$('connectionEditor').scrollIntoView({block:'start'})
 }
 $('nextStep').onclick=()=>{
- if(step===1&&!phone)return say('Choose the left folder first.')
+ if(step===0&&mode!==0&&mode!==1)return say('Choose the sender first.')
+ if(step===1&&!$('peer').value)return say('Choose the receiver first.')
+ if(step===2&&!phone)return say('Choose the device folder first.')
  if(step===3&&($('peer').value==='drive'?!drive:!bridgeParent))return say('Choose a Drive folder first.')
  say('')
  showStep(step+1)
@@ -596,23 +643,31 @@ function onDevices(self,others){
  devices.clear()
  devices.set(self.id,self.name||'This device')
  const value=$('peer').value
- $('peer').replaceChildren(new Option('Google Drive','drive'))
+ $('peer').replaceChildren(new Option('Choose receiver',''),new Option('Google Drive','drive'))
  for(const row of others){
   const id=row.appProperties.device
   devices.set(id,row.name)
   $('peer').add(new Option(row.name+' · '+id.slice(0,6),id))
  }
  if(value&&value!=='drive'&&!devices.has(value))$('peer').add(new Option('Unavailable device',value))
- $('peer').value=value||'drive'
- $('leftName').textContent='Left · '+(self.name||'This device')
+ $('peer').value=value
+ updateReceivers()
+ $('leftName').textContent=self.name||'This device'
  for(const job of jobs)if($('route-'+job.id))$('route-'+job.id).textContent=describe(job)
+}
+function updateReceivers(){
+ const target=$('peer')
+ target.options[1].text=mode===1?localName():'Google Drive'
+ for(const option of target.options)option.hidden=mode===1&&option.value!=='drive'
+ if(mode===1)target.value='drive'
+ changePeer()
 }
 function changePeer(){
  const paired=$('peer').value!=='drive'
  $('driveRow').hidden=paired
  $('bridgeHint').hidden=!paired
  $('bridgeLocation').hidden=!paired
- $('rightInfo').textContent=paired?'Approve the other folder on '+deviceLabel($('peer').value)+'.':account?.emailAddress||'Main Drive'
+ $('rightInfo').textContent=!$('peer').value?'':mode===1?'Choose a local download folder next.':paired?'Approve the other folder on '+deviceLabel($('peer').value)+'.':account?.emailAddress||'Main Drive'
  $('preview').hidden=paired||step!==5
 }
 $('peer').onchange=changePeer
@@ -631,14 +686,15 @@ function resetEditor(job){
  $('interval').value=String(job?.interval||0)
  $('peer').value='drive'
  $('peer').disabled=!!job
- changePeer()
- $('deletes').checked=job?(job.deletes??true):false
- buttons[job?.mode??0].onclick()
+ mode=job?.mode??null
+ buttons.forEach((b,i)=>b.setAttribute('aria-pressed',i===mode))
+ if(!job)$('peer').value=''
+ updateReceivers()
  showStep(0)
 }
 function draft(){
- if(!phone||!drive||$('peer').value!=='drive')throw Error('Choose both folders.')
- return {phone,drive,mode,deletes:$('deletes').checked,title:$('name').value.trim()||phone.name,path:$('remote').textContent,id:editing||crypto.randomUUID()}
+ if(![0,1].includes(mode)||!phone||!drive||$('peer').value!=='drive')throw Error('Choose both folders.')
+ return {phone,drive,mode,deletes:false,title:$('name').value.trim()||phone.name,path:$('remote').textContent,id:editing||crypto.randomUUID()}
 }
 async function storeJobs(next){
  await historyFor(null,next)
@@ -709,7 +765,7 @@ $('saveJob').onclick=()=>run(async()=>{
   if(!bridgeParent)throw Error('Choose a sync parent or select Use My Drive first.')
   const title=$('name').value.trim()||phone.name
   await separateInbox([{phone,title}],initDelivery.roots())
-  const props={relayPair:'1',left:self.id,right:peer,flow:String(mode),erase:$('deletes').checked?'yes':'no',revision:crypto.randomUUID()}
+  const props={relayPair:'1',left:self.id,right:peer,flow:String(mode),erase:'no',revision:crypto.randomUUID()}
   const row=await request(api+'?fields='+linkFields,{method:'POST',...json({name:'Relay · '+title,mimeType:folder,parents:[bridgeParent.id],appProperties:props})})
   job=linked(row,phone)
  }
@@ -722,27 +778,28 @@ $('saveJob').onclick=()=>run(async()=>{
 })
 let saving=Promise.resolve()
 function settingsControls(card,job){
- const selector=document.createElement('select'),label=document.createElement('label'),remove=document.createElement('input')
- selector.className=remove.className='live'
+ const selector=document.createElement('select')
+ selector.className='live'
  selector.setAttribute('aria-label',job.title+' direction')
  const left=job.link?deviceLabel(job.link.left):localName()
  const right=job.link?deviceLabel(job.link.right):'Google Drive'
- ;[left+' → '+right,left+' ← '+right,'Both ways'].forEach((name,i)=>selector.add(new Option(name,String(i))))
+ ;[left+' → '+right,left+' ← '+right].forEach((name,i)=>selector.add(new Option(name,String(i))))
  selector.value=String(job.mode)
- label.className='deleteOption'
- remove.type='checkbox'
- remove.checked=job.deletes??true
- label.append(remove,'Sync deletions')
- card.append(selector,label)
- selector.onchange=remove.onchange=()=>{
-  const flow=Number(selector.value),deletes=remove.checked
+ if(job.mode===2){
+  const prompt=new Option('Choose direction','',true,true)
+  prompt.disabled=true
+  selector.add(prompt,0)
+ }
+ card.append(selector)
+ selector.onchange=()=>{
+  const flow=Number(selector.value),deletes=false
   const previous=jobs.find(j=>j.id===job.id)
   if(!previous)return
-  selector.disabled=remove.disabled=true
+  selector.disabled=true
   saving=saving.then(async()=>{
    const next={...previous,mode:flow,deletes}
    if(job.link){
-    const changes={flow:String(flow),erase:deletes?'yes':'no',revision:crypto.randomUUID()}
+    const changes={flow:String(flow),erase:'no',revision:crypto.randomUUID()}
     await request(api+'/'+job.id,{method:'PATCH',...json({appProperties:changes})})
     next.link={...previous.link,...changes}
    }
@@ -753,9 +810,8 @@ function settingsControls(card,job){
    say('Settings saved for the next sync. Current transfers keep their original settings.')
   }).catch(e=>{
    selector.value=String(previous.mode)
-   remove.checked=previous.deletes??true
    say('Could not save settings. '+e.message)
-  }).finally(()=>{selector.disabled=remove.disabled=false})
+  }).finally(()=>{selector.disabled=false})
  }
 }
 function renderJobs(){
@@ -820,15 +876,14 @@ const signature=s=>JSON.stringify([s.left,s.right].map(files=>Object.keys(files)
 async function prepare(job){
  const {phone,drive}=job
  const policy=job.link?bridgeSettings(job.link,initDelivery.identity().id):job
- const mode=policy.mode,deletes=policy.deletes??true
+ const mode=policy.mode
  if(policy.waiting)throw Error('Run the sending device first for this direction. Its Drive folder is not ready yet.')
  const pairs=await historyFor(drive)||[]
  let index=0
  while(index<pairs.length&&!await phone.isSameEntry(pairs[index].phone))index++
- const base=Object.assign(dict(),pairs[index]?.hashes)
  const report=message=>progress(job,message)
  let state=await scan(job,report)
- const actions=plan(state.left,state.right,mode,base,deletes)
+ const actions=plan(state.left,state.right,mode)
  report(actions.length+' changes')
  return {...job,dirs:state.dirs,actions,async recheck(){
   const fresh=await scan(job,report)
@@ -838,10 +893,10 @@ async function prepare(job){
  },async commit(){
   for(const a of actions){
    report(a.op+' | '+a.path)
-   await apply(a,state,job)
+   await apply(a,state,job,report)
   }
   if(actions.length)state=await scan(job,report)
-  if(plan(state.left,state.right,mode,base,deletes).length)throw Error('Folders changed during sync.')
+  if(plan(state.left,state.right,mode).length)throw Error('Folders changed during sync.')
   const hashes=Object.fromEntries(Object.entries(state.left).filter(([k,f])=>state.right[k]?.hash===f.hash).map(([k,f])=>[k,f.hash]))
   pairs[index]={phone,hashes}
   await historyFor(drive,pairs)
@@ -869,8 +924,11 @@ async function phase(items,fn){
  return results
 }
 async function batch(selected){
+ const legacy=await localFolders.legacyRoot()
  for(const job of selected){
-  if(job.phone.requestPermission&&await job.phone.requestPermission({mode:'readwrite'})!=='granted')throw Error('Open Preview on '+job.title+' to grant folder access.')
+  if(legacy&&await legacy.resolve(job.phone)!==null)throw Error('Choose a device folder for '+job.title+' before running this pair.')
+  const writes=job.link?bridgeSettings(job.link,initDelivery.identity().id).mode===1:job.mode===1
+  if(job.phone.requestPermission&&await job.phone.requestPermission({mode:writes?'readwrite':'read'})!=='granted')throw Error('Open Preview on '+job.title+' to grant folder access.')
   progress(job,'Waiting...')
  }
  say('Checking '+selected.length+(selected.length===1?' connection…':' connections…'))
@@ -884,23 +942,21 @@ async function batch(selected){
  await independent(ready)
  const actions=ready.flatMap(j=>j.actions)
  if(actions.length){
-  const conflict=actions.some(a=>a.op==='Conflict')
   const pre=document.createElement('pre')
-  const warning=conflict?'Resolve conflicts first. No connections will run.':actions.some(a=>a.op.startsWith('Delete'))?'Device deletions are permanent. Drive deletions go to Trash. Replacements overwrite files.':'No files will be deleted. Replacements overwrite existing contents.'
+  const warning='No files will be deleted. Replacements overwrite existing contents.'
   pre.textContent=[$('account').textContent,warning,...ready.map(j=>[
-   j.title,describe(j),'Sync deletions: '+((j.deletes??true)?'On':'Off'),
+   j.title,describe(j),
    ...(j.link?['This step syncs '+localName()+' with My Drive / '+j.path+'.']:[]),
    ...j.actions.map(a=>a.op+' | '+a.path)
   ].join('\n'))].join('\n\n')
   say(actions.length+' changes found.')
-  if(!await ask('Review '+actions.length+' changes',pre,conflict?null:'Apply changes')){say('No changes applied.');return}
+  if(!await ask('Review '+actions.length+' changes',pre,'Apply changes')){say('No changes applied.');return}
   say('Rechecking folders...')
   await phase(ready,j=>j.recheck())
   await independent(ready)
  }
  say('Syncing...')
  await phase(ready,j=>j.commit())
- try{await initDelivery.publish()}catch(e){say('Files synced. Folder list update failed. '+e.message);return}
  say('Synced · '+ready.length+(ready.length===1?' connection · ':' connections · ')+new Date().toLocaleTimeString())
 }
 function start(selected,once=false){
@@ -930,7 +986,8 @@ function resetDriveFiles(){
  $('downloadFiles').hidden=true
  $('fileSelection').textContent='Choose files from one Drive folder. Existing local files stay untouched.'
 }
-const initDelivery=transfers({api,request,read,run,browseDrive,driveParent,onDevices,pickFolder:localFolders.pick,resetDriveFiles,
+const initDelivery=transfers({api,request,run,browseDrive,driveParent,onDevices,pickFolder:localFolders.pick,resetDriveFiles,
+ offerDownload:(sender,items)=>localFolders.downloads(items,sender),
  checkInbox:root=>separateInbox(jobs,[root]),
  store:(id,value)=>storage(['inbox',id,'v1'],value),
  active:()=>!!token&&!busy&&!$('workspace').hidden
@@ -957,10 +1014,9 @@ $('checkAccess').onclick=()=>run(async()=>{
   }
  }
  add(navigator.locks?.request?'Browser locking available':'Use a browser with Web Locks to transfer files.')
- add(window.showDirectoryPicker&&!$('preferRelay').checked?'System folder picker available':
-  navigator.storage?.getDirectory?'Relay folders available. Export copies to keep them outside this browser.':'Writable folders unavailable in this browser.')
+ add(localFolders.available()?'System folder picker available':unsupported)
  add(initDelivery.identity()?.name?'Device name saved':'Save a device name above to connect this device.')
- add(initDelivery.roots().length?'Receiving folder configured. Check write access with a sample transfer.':'To receive files, add a shared folder below.')
+ add('Choose a download folder when an incoming transfer appears.')
  await Promise.all([probe('Main Drive','drive',request),probe('Private device records','appDataFolder',request),
   attached&&probe('Extra Drive','drive',attached.request)])
 })

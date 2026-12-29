@@ -1,15 +1,19 @@
 import {sha256} from './sha256.mjs'
 
-export const limit=1024**3
+export const limit=15*1024**3
 export const chunk=8*1024**2
 
-export async function fileDigest(file,signal){
+const hex=digest=>Array.from(digest.digest(),n=>n.toString(16).padStart(2,'0')).join('')
+
+export async function fileDigest(file,signal,progress){
+ if(file.size>limit)throw Error('File exceeds 15 GiB.')
  const digest=sha256.create()
  for(let offset=0;offset<file.size;offset+=chunk){
   signal?.throwIfAborted()
   digest.update(new Uint8Array(await file.slice(offset,offset+chunk).arrayBuffer()))
+  progress?.(Math.min(file.size,offset+chunk),file.size)
  }
- return Array.from(digest.digest(),n=>n.toString(16).padStart(2,'0')).join('')
+ return hex(digest)
 }
 
 export function presence(value,now=Date.now()){
@@ -19,25 +23,57 @@ export function presence(value,now=Date.now()){
  return (recent?'Recently online':'Likely offline')+' · Last seen '+new Date(time).toLocaleString()
 }
 
-export async function downloadChunks(item,state,read,progress,signal){
- const size=Number(item.size)
+export async function* ranges(size,read,signal){
  if(!Number.isSafeInteger(size)||size<0||size>limit)throw Error('Invalid transfer size.')
- if(!size)return new Blob()
- state.parts??=[]
- state.offset??=0
- while(state.offset<size){
-  signal.throwIfAborted()
-  const end=Math.min(size,state.offset+chunk)
-  const blob=await read(state.offset,end-1,signal)
-  if(blob.size!==end-state.offset)throw Error('Drive returned an incomplete download.')
-  state.parts.push(blob)
-  state.offset=end
-  progress(end)
+ for(let start=0;start<size;start+=chunk){
+  const end=Math.min(size,start+chunk)
+  for(let attempt=0;;attempt++){
+   signal.throwIfAborted()
+   let blob
+   try{
+    blob=await read(start,end-1,signal)
+   }catch(error){
+    if(signal.aborted||attempt>=5||!(error.retry||error instanceof TypeError||error.name==='TimeoutError'))throw error
+    await new Promise(resolve=>setTimeout(resolve,1000*2**attempt))
+    continue
+   }
+   if(blob.size!==end-start)throw Error('Drive returned an incomplete download.')
+   yield blob
+   break
+  }
  }
- const file=new Blob(state.parts)
- delete state.parts
- delete state.offset
- return file
+}
+
+// Only close the writable after the entire file has passed verification.
+export async function streamDigest(size,read,progress,signal,writer){
+ const digest=sha256.create()
+ let offset=0
+ for await(const blob of ranges(size,read,signal)){
+  digest.update(new Uint8Array(await blob.arrayBuffer()))
+  if(writer)await writer.write(blob)
+  progress(offset+=blob.size)
+ }
+ signal.throwIfAborted()
+ return hex(digest)
+}
+
+export function driveDownload(item,url,send,progress=()=>{},signal=new AbortController().signal){
+ const read=(start,end)=>send(url,{
+  signal:AbortSignal.any([signal,AbortSignal.timeout(180000)]),
+  headers:{Range:'bytes='+start+'-'+end}
+ },true)
+ return {
+  async download(){
+   const size=Number(item.size)
+   if(size>chunk)throw Error('Use streaming for large downloads.')
+   for await(const blob of ranges(size,read,signal)){
+    progress(size)
+    return blob
+   }
+   return new Blob()
+  },
+  stream:writer=>streamDigest(Number(item.size),read,progress,signal,writer)
+ }
 }
 
 // Keep the session URL in memory only. After interruption ask Drive which bytes it saved.

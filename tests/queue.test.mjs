@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import {createHash} from 'node:crypto'
-import {chunk,downloadChunks,fileDigest,presence,uploadChunks,uploadQueue} from '../web/queue.mjs'
+import {chunk,fileDigest,presence,uploadChunks,uploadQueue,limit,ranges,streamDigest} from '../web/queue.mjs'
 import {deliver} from '../web/transfer.mjs'
 
 const tick=()=>new Promise(resolve=>setImmediate(resolve))
@@ -38,16 +38,23 @@ assert.equal((await upload()).id,'done')
 assert.equal(opened,1)
 assert.equal(await fileDigest(new Blob(uploaded)),expected)
 
-const partial={}
 let calls=0
-const download=()=>downloadChunks(source,partial,async(start,end)=>{
- if(++calls===2)throw Error('offline')
+const downloaded=await streamDigest(source.size,async(start,end)=>{
+ if(++calls===2)throw new TypeError('offline')
  if(calls===3)assert.equal(start,chunk)
  return source.slice(start,end+1)
 },()=>{},signal)
-await assert.rejects(download(),/offline/)
-assert.equal(await fileDigest(await download()),expected)
-assert.equal(partial.parts,undefined)
+assert.equal(downloaded,expected)
+const events=[]
+await assert.rejects(deliver({name:'bad.bin',id:'bad',size:chunk+1,appProperties:{
+ kind:'parcel',protocol:'relay-transfer-1',target:'pc',digest:expected
+}},{
+ async getFileHandle(name,options){
+  if(!options?.create)throw new DOMException('missing','NotFoundError')
+  return {createWritable:async()=>({close:async()=>events.push('close'),abort:async()=>events.push('abort')})}
+ }
+},{device:'pc',stream:async()=> '0'.repeat(64),confirm:async()=>events.push('receipt')}),/verification/)
+assert.deepEqual(events,['abort'])
 
 let online=false,running=0,peak=0
 const waiting=new Map()
@@ -104,13 +111,43 @@ assert.equal(folder.bytes,source.size*3)
 const files=new Map([['photo.jpg','original']])
 const dir={async getFileHandle(name,options){
  if(!files.has(name)&&!options?.create)throw new DOMException('missing','NotFoundError')
+ const parts=[]
  return {getFile:async()=>files.get(name),createWritable:async()=>({
-  write:async file=>files.set(name,file),close:async()=>{}
+  write:async file=>{assert(file.size<=chunk);parts.push(file)},close:async()=>files.set(name,new Blob(parts))
  })}
 }}
 await deliver({name:'photo.jpg',id:'1234',size:source.size,appProperties:{
  kind:'parcel',protocol:'relay-transfer-1',target:'pc',digest:expected
-}},dir,{device:'pc',copy:true,hash:fileDigest,download:async()=>source,confirm:async()=>{},remove:async()=>{}})
+}},dir,{device:'pc',copy:true,hash:fileDigest,stream:writer=>streamDigest(source.size,async(start,end)=>source.slice(start,end+1),()=>{},signal,writer),confirm:async()=>{}})
 assert.equal(files.get('photo.jpg'),'original')
-assert.equal(files.get('photo (Relay 1234).jpg'),source)
+assert.equal(await fileDigest(files.get('photo (Relay 1234).jpg')),expected)
+
+assert.equal(limit,15*1024**3)
+await assert.rejects(fileDigest({size:limit+1}),/15 GiB/)
+await assert.rejects(ranges(limit+1,null,signal).next(),/Invalid transfer size/)
+let position=0
+for await(const block of ranges(limit,async(start,end)=>{
+ assert.equal(start,position)
+ assert(end<limit)
+ return {size:end-start+1}
+},signal)){
+ assert.equal(block.size,chunk)
+ position+=block.size
+}
+assert.equal(position,limit)
+position=0
+const virtual={size:limit,slice(start,end){
+ assert.equal(start,position)
+ assert(end<=limit)
+ return {size:end-start}
+}}
+const result=await uploadChunks({},virtual,open,async(url,{body,headers})=>{
+ assert.equal(body.size,chunk)
+ assert.equal(headers['Content-Range'],'bytes '+position+'-'+(position+chunk-1)+'/'+limit)
+ position+=chunk
+ return position===limit?Response.json({id:'large'}):new Response(null,{status:308,headers:{range:'bytes=0-'+(position-1)}})
+},()=>{},signal)
+assert.equal(result.id,'large')
+assert.equal(position,limit)
+console.log('15 GiB upload and download range boundaries passed')
 console.log('Large file verification, interrupted transfers, parallel queue controls, presence and keep-both checks passed')

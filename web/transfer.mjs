@@ -1,12 +1,11 @@
-import {catalog,folderPicker,resolveInbox} from './folders.mjs'
-import {downloadChunks,fileDigest,limit,presence,uploadChunks,uploadQueue} from './queue.mjs'
+import {chunk,driveDownload,fileDigest,limit,presence,uploadChunks,uploadQueue} from './queue.mjs'
 import {parallel} from './jobs.mjs'
 import {staging} from './staging.mjs'
 import {folderFiles} from './mobile.mjs'
 const isParcel=p=>p.kind==='parcel'||p.kind==='routed'
 const space='appDataFolder'
 const version='relay-transfer-1'
-const fields='id,name,size,appProperties,createdTime,sha256Checksum,parents,mimeType,ownedByMe'
+const fields='id,name,webContentLink,size,appProperties,createdTime,sha256Checksum,parents,mimeType,ownedByMe'
 const $=id=>document.getElementById(id)
 
 function pathParts(path){
@@ -38,7 +37,19 @@ export function intendedFor(row,rows,self){
  return matches.length===1&&matches[0].appProperties.device===self.id
 }
 
+function pendingRecords(rows){
+ const receipts=new Map(rows.filter(r=>r.appProperties.kind==='receipt').map(r=>[r.appProperties.parcel,r]))
+ return rows.filter(row=>{
+  const p=row.appProperties,receipt=receipts.get(row.id)
+  if(!isParcel(p)||!receipt)return true
+  const r=receipt.appProperties
+  return !(r.sender===p.sender&&r.digest===p.digest&&receipt.name===row.name&&
+   (r.target===p.target||p.target?.startsWith('name:')))
+ })
+}
+
 export function deliveryHistory(rows,self){
+ rows=pendingRecords(rows)
  const devices=new Map(),receipts=new Map(),pending=new Set()
  for(const row of rows){
   const p=row.appProperties
@@ -64,11 +75,9 @@ export function deliveryHistory(rows,self){
  for(const row of rows){
   const p=row.appProperties
   if(!isParcel(p)||(p.sender!==self.id&&!intendedFor(row,rows,self)))continue
-  const receipt=receipts.get(row.id)?.appProperties
-  const verified=receipt&&receipt.sender===p.sender&&receipt.digest===p.digest
-  active.push(entry(row,verified?'Verified, cleanup pending':'Waiting'))
+  active.push(entry(row,'Waiting'))
  }
- for(const [id,row] of receipts)if(!pending.has(id))recent.push(entry(row,'Delivered'))
+ for(const [id,row] of receipts)if(!pending.has(id))recent.push(entry(row,row.appProperties.confirmation==='manual'?'Confirmed by receiver':'Delivered'))
  const newest=(a,b)=>b.time.localeCompare(a.time)
  return {active:active.sort(newest),recent:recent.sort(newest).slice(0,30)}
 }
@@ -90,17 +99,23 @@ export async function deliver(item,folder,io){
  let handle
  try{handle=await dir.getFileHandle(name)}
  catch(e){if(e.name!=='NotFoundError')throw e}
- if(!handle){
-  const blob=await io.download(item)
-  if(await io.hash(blob)!==props.digest)throw Error('Download failed verification.')
+ const streaming=Number(item.size)>chunk
+ const retry=streaming&&handle&&io.pending?.handle&&await handle.isSameEntry(io.pending.handle)&&(await handle.getFile()).size===0
+ if(!handle||retry){
+  const blob=streaming?null:await io.download(item)
+  if(blob&&await io.hash(blob)!==props.digest)throw Error('Download failed verification.')
   io.signal?.throwIfAborted()
   // Do not replace a file added while the transfer was downloading.
-  try{await dir.getFileHandle(name);throw Error('File appeared during transfer. Retry.')}
+  if(!retry)try{await dir.getFileHandle(name);throw Error('File appeared during transfer. Retry.')}
   catch(e){if(e.name!=='NotFoundError')throw e}
-  handle=await dir.getFileHandle(name,{create:true})
+  handle??=await dir.getFileHandle(name,{create:true})
+  if(streaming&&io.pending)io.pending.handle=handle
   const writer=await handle.createWritable()
   try{
-   await writer.write(blob)
+   if(streaming){
+    if(await io.stream(writer)!==props.digest)throw Error('Download failed verification.')
+   }else await writer.write(blob)
+   io.signal?.throwIfAborted()
    await writer.close()
   }catch(e){
    await writer.abort?.().catch(()=>{})
@@ -110,7 +125,6 @@ export async function deliver(item,folder,io){
  if(await io.hash(await handle.getFile())!==props.digest)
   throw Object.assign(Error('Different file already exists. Move it and retry or keep both.'),{conflict:true})
  await io.confirm(item)
- await io.remove(item)
 }
 
 export function confirmedDelivery(item,rows,device){
@@ -123,51 +137,12 @@ export function confirmedDelivery(item,rows,device){
   })
 }
 
-export function transfers({api,request,read,store,run,active,checkInbox,browseDrive,driveParent,onDevices,pickFolder,resetDriveFiles}){
- let self,account,registrations=[],loaded=null
+export function transfers({api,request,store,run,active,checkInbox,browseDrive,driveParent,onDevices,offerDownload,pickFolder,resetDriveFiles}){
+ let self,account,registrations=[]
+ const destinations=new Map(),deferred=new Set()
  let uploadFolder,extra=null,sourceFiles=[],googleName=''
- const temporary=staging(api,request)
- const storageFor=client=>client?staging(api,client.request):temporary
- async function cleanup(rows,device,key){
-  const clients=new Set(rows.filter(r=>r.appProperties.kind==='stage').map(r=>r.client))
-  for(const client of clients){
-   const related=rows.filter(r=>r.client===client||r.appProperties.kind==='receipt')
-   await storageFor(client).cleanup(related,device,key)
-  }
- }
- const picker=folderPicker($('folderPicker'),$('folderStamp'))
- async function publish(){
-  if(!self?.roots?.length)return
-  const rows=await records()
-  const current=rows.find(r=>r.appProperties.kind==='inbox'&&r.appProperties.device===self.id)
-  if(!current)throw Error('Register this device again using Add shared folder.')
-  const data=await catalog(self.roots)
-  const body=new Blob([JSON.stringify(data)],{type:'application/octet-stream'})
-  if(body.size>4*1024*1024)throw Error('Folder list exceeds 4 MiB. Share smaller folders.')
-  await request(api.replace('/drive/','/upload/drive/')+'/'+current.id+'?uploadType=media',{method:'PATCH',body})
-  self.lastUpdate=data.updated
-  await store(account,self)
-  display()
- }
- async function browse(){
-  const target=$('destination').value
-  const row=registrations.find(r=>r.appProperties.device===target)
-  const key=row&&row.id+':'+row.sha256Checksum
-  if(key&&loaded===key)return
-  const previous=row&&loaded?.startsWith(row.id+':')?picker.selection():null
-  loaded=key
-  picker.reset()
-  if(!row)return
-  if(!Number(row.size)){picker.reset('This device has shared only its default inbox.');return}
-  picker.reset('Loading saved folders...')
-  try{
-   if(Number(row.size)>4*1024*1024)throw Error()
-   const tree=JSON.parse(await (await read(row)).text())
-   if(loaded===key)picker.display(tree,previous)
-  }catch{
-   if(loaded===key){loaded=null;picker.reset('Could not load folders. Tap Refresh to retry.')}
-  }
- }
+ const primaryStorage=staging(api,request)
+ const storageFor=client=>client?staging(api,client.request):primaryStorage
  const status=msg=>$('deliveryStatus').textContent=msg
  function card(host,title){
   const box=document.createElement('div'),heading=document.createElement('strong')
@@ -216,7 +191,11 @@ export function transfers({api,request,read,store,run,active,checkInbox,browseDr
   const {name,file}=item
   if(job.account!==account||job.sender!==self?.id)throw Error('Switch back to the sending account.')
   signal.throwIfAborted()
-  item.digest??=await fileDigest(file,signal)
+  item.digest??=await fileDigest(file,signal,(done,size)=>{
+   if(size>chunk&&!signal.aborted)job.view.detail.textContent='Checking '+name+' - '+Math.floor(100*done/size)+'%'
+  })
+  signal.throwIfAborted()
+  progress(job.partial)
   const props=job.drive?{relayUpload:item.id}:{...job.properties,sender:job.sender,digest:item.digest,batch:job.id,part:item.id,total:String(job.total)}
   if(item.started&&!job.drive){
    // A lost response can mean Drive already stored the file, or the PC even received it.
@@ -248,7 +227,7 @@ export function transfers({api,request,read,store,run,active,checkInbox,browseDr
   const client=extra
   const [privateRows,main,other]=await Promise.all([listRecords(space),visibleRecords(null),
    client?visibleRecords(client).catch(e=>{$('driveMessage').textContent='Extra Drive paused. '+e.message;return []}):[]])
-  return [...privateRows,...main,...other]
+  return pendingRecords([...privateRows,...main,...other])
  }
  async function visibleRecords(client){
   const visible=await listRecords('drive',client?.request||request)
@@ -306,7 +285,6 @@ export function transfers({api,request,read,store,run,active,checkInbox,browseDr
   options.hidden=options.options.length===1
   if(names.has(chosen))options.value=chosen
   if(previous&&[...target.options].some(o=>o.value===previous))target.value=previous
-  else if(!previous&&others.length===1)target.value=others[0].appProperties.device
   showTarget()
   const outgoing=new Map()
   for(const row of rows){
@@ -318,27 +296,12 @@ export function transfers({api,request,read,store,run,active,checkInbox,browseDr
   }
   $('outgoing').replaceChildren()
   $('uploadCount').textContent=queue.jobs.filter(j=>!['Uploaded','Cancelled'].includes(j.state)).length+' active · '+outgoing.size+' waiting'
-  for(const [key,files] of outgoing){
+  for(const files of outgoing.values()){
    const p=files[0].appProperties
    const device=registrations.find(r=>r.appProperties.device===p.target)?.name||p.target.replace(/^name:/,'')
    const view=card($('outgoing'),files[0].name.split('/')[0]+' → '+device)
    view.bar.hidden=true
    view.detail.textContent=files.length+' waiting in Drive'
-   button(view,'Cancel waiting files',()=>locked(async()=>{
-    if(!confirm('Remove these '+files.length+' temporary copies from Drive? Files already downloaded or in progress may still arrive.'))return
-    const job=queue.jobs.find(j=>j.id===key)
-    if(job)queue.stop(job,true)
-    const ids=new Set(files.map(f=>f.id))
-    const current=await records()
-    for(const row of current){
-     const props=row.appProperties
-     if(props.sender===self.id&&isParcel(props)&&(ids.has(row.id)||(job&&props.batch===key)))
-      await storageFor(row.client).remove(row)
-    }
-    await cleanup(current,self.id,key)
-    render(await records())
-    status('Removed waiting copies from Drive. Originals kept.')
-   }))
   }
   const {active,recent}=deliveryHistory(rows,self)
   const summary=document.createElement('strong')
@@ -360,37 +323,32 @@ export function transfers({api,request,read,store,run,active,checkInbox,browseDr
  }
  async function receive(item,rows,progress,signal){
   const send=item.client?.request||request
-  const storage=storageFor(item.client)
-  if(confirmedDelivery(item,rows,self)){
-   await storage.remove(item)
-   return
-  }
-  const inbox=resolveInbox(self,item)
-  if(!inbox||(inbox.queryPermission&&await inbox.queryPermission({mode:'readwrite'})!=='granted'))throw Error('Reconnect the shared folder with Add shared folder.')
+  if(confirmedDelivery(item,rows,self))return
   const p=item.appProperties
+  const inbox=destinations.get(p.batch||item.id)
+  if(!inbox)throw Error('Choose a download folder first.')
   const state=partials.get(item.id)||{}
   partials.set(item.id,state)
   await deliver(item,inbox,{
    hash:file=>fileDigest(file,signal),device:p.target,signal,copy:copies.has(item.id),
-   download:()=>downloadChunks(item,state,(start,end,signal)=>send(api+'/'+item.id+'?alt=media',{
-    signal:AbortSignal.any([signal,AbortSignal.timeout(180000)]),headers:{Range:'bytes='+start+'-'+end}
-   },true),progress,signal),
-   async confirm(file){
-    const extra=p.part?{part:p.part,batch:p.batch,total:p.total}:{}
-    if(p.stage)extra.stage=p.stage
-    const receipt=await create(file.name,{kind:'receipt',sender:p.sender,target:self.id,parcel:file.id,digest:p.digest,...extra})
-    if(!receipt.id||receipt.appProperties?.parcel!==file.id)throw Error('Receipt not confirmed.')
-   },
-   remove:storage.remove
+   pending:state,...driveDownload(item,api+'/'+item.id+'?alt=media',send,progress,signal),
+   confirm:file=>recordReceipt(file)
   })
   partials.delete(item.id)
   copies.delete(item.id)
+ }
+ async function recordReceipt(file,manual=false){
+  const p=file.appProperties
+  const extra=p.part?{part:p.part,batch:p.batch,total:p.total}:{}
+  if(p.stage)extra.stage=p.stage
+  if(manual)extra.confirmation='manual'
+  const receipt=await create(file.name,{kind:'receipt',sender:p.sender,target:self.id,parcel:file.id,digest:p.digest,...extra})
+  if(!receipt.id||receipt.appProperties?.parcel!==file.id)throw Error('Receipt not confirmed.')
  }
  async function check(){
   const rows=await records()
   render(rows)
   let warning=''
-  try{await cleanup(rows,self.id)}catch{warning=' Temporary folder cleanup will retry.'}
   try{await heartbeat(rows)}catch{warning=' Could not update last seen.'}
   const waiting=rows.filter(r=>isParcel(r.appProperties)&&intendedFor(r,rows,self))
   $('downloadCount').textContent=waiting.length+' waiting'
@@ -398,8 +356,10 @@ export function transfers({api,request,read,store,run,active,checkInbox,browseDr
   for(const id of partials.keys())if(!ids.has(id))partials.delete(id)
   $('downloads').replaceChildren()
   if(!waiting.length&&!$('pendingNames').hidden){
-   status('Files are waiting for a new device. Select its name and approve a base folder here if this is the receiver.');return
+   status('Files are waiting. In Profile, select the receiving device name and save it.');return
   }
+  const keys=new Set(waiting.map(item=>item.appProperties.batch||item.id))
+  for(const set of [deferred,destinations,paused])for(const key of set.keys())if(!keys.has(key))set.delete(key)
   if(!waiting.length){status('Last check '+new Date().toLocaleTimeString()+warning);return}
   const groups=new Map(),errors=[]
   for(const item of waiting){
@@ -408,7 +368,22 @@ export function transfers({api,request,read,store,run,active,checkInbox,browseDr
    groups.get(key).push(item)
   }
   let delivered=0
-  status('Receiving '+waiting.length+' file(s)…')
+  for(const [key,items] of groups){
+   if(destinations.has(key)||deferred.has(key)||paused.has(key))continue
+   const sender=registrations.find(r=>r.appProperties.device===items[0].appProperties.sender)?.name||'another device'
+   deferred.add(key)
+   try{
+    const folder=await offerDownload(sender,items)
+    if(!folder)continue
+    if(folder==='manual'){
+     for(const item of items){await recordReceipt(item,true);delivered++}
+     groups.delete(key)
+     continue
+    }
+    await checkInbox({handle:folder,label:folder.name})
+    destinations.set(key,folder)
+   }catch(e){if(e.name!=='AbortError')errors.push(e.message)}
+  }
   const batches=Array.from(groups,([key,items])=>{
    const view=card($('downloads'),'Receiving · '+items[0].name.split('/')[0])
    const controller=new AbortController()
@@ -416,7 +391,10 @@ export function transfers({api,request,read,store,run,active,checkInbox,browseDr
    view.detail.textContent='Waiting · '+items.length+' files'
    function controls(){
     view.actions.replaceChildren()
-    if(paused.has(key)){
+    if(!destinations.has(key)){
+     view.detail.textContent=items.length+' file(s) waiting'
+     button(view,'Download files',()=>{deferred.delete(key);poll()})
+    }else if(paused.has(key)){
      view.detail.textContent='Paused on this device'
      button(view,'Resume',()=>{
       paused.delete(key)
@@ -435,8 +413,8 @@ export function transfers({api,request,read,store,run,active,checkInbox,browseDr
   })
   const results=await parallel(batches,async({key,items,view,controller})=>{
    const {signal}=controller
-   if(paused.has(key))return
    let done=0
+   if(paused.has(key)||!destinations.has(key))return
    const conflicts=[]
    for(const item of items){
     if(signal.aborted)return
@@ -459,21 +437,21 @@ export function transfers({api,request,read,store,run,active,checkInbox,browseDr
    if(signal.aborted)return
    view.actions.replaceChildren()
    view.detail.textContent=done+' / '+items.length+' delivered'
-   if(done<items.length)button(view,'Retry',poll)
+   if(done===items.length)destinations.delete(key)
+   else button(view,'Retry',poll)
    if(conflicts.length)button(view,'Keep both ('+conflicts.length+')',()=>{
     for(const id of conflicts)copies.add(id)
     poll()
    })
   })
   for(const result of results)if(result?.error)errors.push(result.error)
-  if(delivered)try{await publish()}catch(e){warning+=' Folder list update failed. '+e.message}
   if(delivered){
    const current=await records()
    render(current)
-   try{await cleanup(current,self.id)}catch{warning+=' Temporary folder cleanup will retry.'}
   }
   $('downloadCount').textContent=(waiting.length-delivered)+' waiting'
-  status((errors.length?'Still queued: '+errors.join('\n'):'Delivered '+delivered+' of '+waiting.length+' waiting files.')+warning)
+  const remaining=waiting.length-delivered
+  status((errors.length?'Still queued: '+errors.join('\n'):remaining?remaining+' file(s) waiting. Open Activity to download.':'Delivered '+delivered+' file(s).')+warning)
  }
  function locked(fn){
   if(!active()||!self)return
@@ -491,11 +469,6 @@ export function transfers({api,request,read,store,run,active,checkInbox,browseDr
  }
  $('delivery').ontoggle=()=>{if($('delivery').open)poll()}
  $('refreshDelivery').onclick=()=>locked(check)
- $('publishFolders').onclick=()=>locked(async()=>{
-  if(!self.roots?.length)throw Error('Add a shared folder first.')
-  await publish()
-  status('Folder list updated.')
- })
  function clearLocation(){
   uploadFolder=null
   $('uploadPath').textContent='No folder selected'
@@ -507,22 +480,22 @@ export function transfers({api,request,read,store,run,active,checkInbox,browseDr
   const target=$('destination').value
   const direct=target==='drive'
   if(uploadFolder&&uploadFolder.target!==target)clearLocation()
-  $('storagePurpose').textContent=direct?'Destination folder · Required':'Temporary folder · Required'
+  $('sendOptions').hidden=!target
+  if($('source').value!=='drive')$('accountLabel').textContent=direct?'Destination account':'3. Transfer Drive'
+  $('storagePurpose').textContent=direct?'Destination folder':'Transfer folder'
   $('storageHint').textContent=direct?'These copies stay in the folder you choose.':
-   'Relay removes temporary copies after verified delivery. Choose a private folder.'+
+   'The receiver chooses where to download. Copies stay in Drive. Choose a private folder.'+
    (selectedClient()?' Connect this same extra Drive on the receiving device too.':'')
-  $('folderStamp').hidden=direct
-  $('routeHint').textContent='1 GiB per file. Keep this tab open until uploaded.'
+  $('routeHint').textContent='15 GiB per file. Keep this tab open until uploaded.'
   $('newTarget').hidden=target!=='new'
   const device=registrations.find(r=>r.appProperties.device===target)
   $('presence').textContent=device?presence(device.appProperties.seen):''
-  browse()
  }
  $('destination').onchange=showTarget
  $('driveAccount').onchange=()=>{clearLocation();resetDriveFiles();showTarget()}
  const locationLabel=folder=>folder.path+(folder.shared?' · Shared'+(folder.owner?' · '+folder.owner:''):'')
  $('chooseSourceFolder').onclick=()=>run(async()=>{
-  const dir=await pickFolder()
+  const dir=await pickFolder('read')
   const selected=await folderFiles(dir)
   if(!selected.length)throw Error('This folder is empty. Add files before sending.')
   sourceFiles=selected
@@ -561,60 +534,27 @@ export function transfers({api,request,read,store,run,active,checkInbox,browseDr
   display()
   $('profileResult').textContent='Profile saved on this device.'
   render(await records())
-  status('Device saved. Add a shared folder to receive one-time copies.')
+  status('Device saved. Choose a download folder when files arrive.')
+  await check()
  })
  $('pendingNames').onchange=()=>{$('deviceName').value=$('pendingNames').value}
- $('inbox').onclick=()=>{
-  const name=$('deviceName').value.trim()
-  if(!name){status('Enter a name for this device first.');return}
-  run(async()=>{
-   try{
-    const folder=await pickFolder()
-    const rows=await records()
-    if(rows.some(r=>r.appProperties.kind==='inbox'&&r.appProperties.device!==self.id&&normalize(r.name)===normalize(name)))
-     throw Error('That device name is already registered. Choose a different name.')
-    if(self.name&&normalize(self.name)!==normalize(name)&&rows.some(r=>isParcel(r.appProperties)&&r.appProperties.target==='name:'+normalize(self.name)))
-     throw Error('Receive the files waiting for your current device name before renaming it.')
-    const roots=init.roots().map(r=>({...r}))
-    let root
-    for(const entry of roots)if(await entry.handle.isSameEntry(folder)){root=entry;break}
-    const label=$('rootLabel').value.trim()||root?.label||folder.name
-    await checkInbox({handle:folder,label})
-    if(roots.some(r=>r!==root&&normalize(r.label)===normalize(label)))throw Error('Enter a unique label for this folder.')
-    if(root)Object.assign(root,{label,handle:folder})
-    else roots.push({label,handle:folder,id:crypto.randomUUID()})
-    self={...self,name,roots,folder:self.folder||folder}
-    $('rootLabel').value=''
-    await store(account,self)
-    display()
-    const existing=rows.find(r=>r.appProperties.kind==='inbox'&&r.appProperties.device===self.id)
-    if(!existing)await create(name,{kind:'inbox',device:self.id})
-    else if(existing.name!==name)await request(api+'/'+existing.id,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({name})})
-    await publish()
-    await navigator.locks.request('relay-sync',check)
-   }catch(e){status(e.message)}
-  })
- }
  $('queueFiles').onclick=()=>locked(async()=>{
   let target=$('destination').value
   if(!target)throw Error('Choose the receiving device first.')
-  const selected=picker.get()
   const registration=registrations.find(r=>r.appProperties.device===target)
   const direct=target==='drive'
   if(!uploadFolder?.id||uploadFolder.target!==target||uploadFolder.client!==selectedClient())
-   throw Error('Choose a '+(direct?'destination':'temporary')+' Drive folder for this send.')
+   throw Error('Choose a '+(direct?'destination':'transfer')+' Drive folder for this send.')
   const location=uploadFolder
   if(!direct&&target!=='new'&&!registration)throw Error('Choose the receiving device again.')
-  if(Number(registration?.size)&&!selected)throw Error('Select a shared folder first.')
-  const root=selected?.path.join('/')||''
   const destinationName=$('newTarget').value
   const files=[...$('sendFiles').files,...$('sendFolder').files,...sourceFiles.map(item=>item.file)]
   if(!files.length)throw Error('Choose files or a folder.')
-  if(files.some(f=>f.size>limit))throw Error('Each file must be 1 GiB or smaller.')
+  if(files.some(f=>f.size>limit))throw Error('Each file must be 15 GiB or smaller.')
   const group=$('fileGroup').value.trim()
   if(group&&/[\\/]/.test(group))throw Error('Use a single folder name for selected files.')
   const firstManaged=files.length-sourceFiles.length
-  const paths=files.map((f,i)=>destinationPath(root,sourceFiles[i-firstManaged]?.path||f.webkitRelativePath||(group?group+'/':'')+f.name))
+  const paths=files.map((f,i)=>destinationPath('',sourceFiles[i-firstManaged]?.path||f.webkitRelativePath||(group?group+'/':'')+f.name))
   if(new Set(paths.map(normalize)).size!==paths.length)throw Error('Two files share the same destination path.')
   if(target==='new'){
    target=address(destinationName,registrations,self.id)
@@ -623,15 +563,13 @@ export function transfers({api,request,read,store,run,active,checkInbox,browseDr
   self.sent=true
   await store(account,self)
   const label=firstManaged===0?sourceFiles[0].path.split('/')[0]:files[0].webkitRelativePath?.split('/')[0]||group||files[0].name
-  const route=[registration?.name||destinationName,...Array.from($('folderPicker').querySelectorAll('select'))
-   .filter(s=>s.value&&s.value!=='create').map(s=>s.selectedOptions[0].text),picker.selection()?.draft].filter(Boolean).join(' / ')
+  const route=registration?.name||destinationName
   queue.add({title:label+' → '+(direct?location.path:route)+' · '+(location.client?.email||$('profileEmail').value),account,sender:self.id,drive:direct?location:null,
-   client:location.client,parent:location.id,properties:{...(selected?{kind:'routed',root:selected.root}:{kind:'parcel'}),target},
+   client:location.client,parent:location.id,properties:{kind:'parcel',target},
    items:files.map((file,i)=>({file,name:paths[i],id:crypto.randomUUID()}))})
   $('sendFiles').value=$('sendFolder').value=$('fileGroup').value=''
   $('clearSourceFolder').onclick()
   clearLocation()
-  loaded=null
   showTarget()
   status('Added '+files.length+' file(s). Open Activity for progress or choose another folder to queue more.')
  })
@@ -640,19 +578,21 @@ export function transfers({api,request,read,store,run,active,checkInbox,browseDr
   const title=self.displayName||googleName
   $('profileTitle').textContent=title
   $('initials').textContent=title.split(/\s+/).slice(0,2).map(s=>s[0]).join('').toUpperCase()
-  $('myDevice').textContent=$('senderName').textContent=$('downloadDevice').textContent=self.name||'This device'
+  $('myDevice').textContent=self.name||'This device'
+  $('senderName').textContent=$('downloadDevice').textContent=self.name?'This device - '+self.name:'This device'
   $('deviceName').value=self.name||''
-  $('inboxPath').textContent=self.roots?.length?self.roots.map(r=>r.label).join(' | ')+(self.lastUpdate?' - Updated '+new Date(self.lastUpdate).toLocaleString():''):self.folder?'Receiving in '+self.folder.name+' | '+self.id.slice(0,6):'No inbox on this device'
  }
- window.addEventListener('online',()=>{queue.reconnect();poll()})
+ window.addEventListener('online',()=>{deferred.clear();queue.reconnect();poll()})
  window.addEventListener('beforeunload',event=>{
   if(pendingUploads()){event.preventDefault();event.returnValue=true}
  })
  document.addEventListener('visibilitychange',poll)
  setInterval(poll,60000)
  const init=async(id,user={})=>{
+  paused.clear()
+  destinations.clear()
+  deferred.clear()
   if(account&&account!==id){
-   paused.clear()
    partials.clear()
    copies.clear()
    lastBeat=0
@@ -677,9 +617,8 @@ export function transfers({api,request,read,store,run,active,checkInbox,browseDr
   $('destination').replaceChildren()
   $('pendingNames').replaceChildren()
   $('pendingNames').hidden=true
-  loaded=null
   registrations=[]
-  $('rootLabel').value=$('newTarget').value=''
+  $('newTarget').value=''
   showTarget()
   $('deliveryLog').replaceChildren()
   $('outgoing').replaceChildren()
@@ -709,7 +648,6 @@ export function transfers({api,request,read,store,run,active,checkInbox,browseDr
   if(client)poll()
  }
  init.refresh=async()=>render(await records())
- init.publish=publish
- init.roots=()=>self?.roots?.length?self.roots:self?.folder?[{id:self.id,label:self.folder.name,handle:self.folder}]:[]
+ init.roots=()=>Array.from(destinations.values(),handle=>({handle,label:handle.name}))
  return init
 }

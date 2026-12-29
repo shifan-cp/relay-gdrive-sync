@@ -1,4 +1,4 @@
-const cacheName='relay-shell-v17'
+const cacheName='relay-shell-v21'
 self.onactivate=e=>e.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>/^relay-shell-v\d+$/.test(k)&&k!==cacheName).map(k=>caches.delete(k)))))
 self.oninstall=e=>e.waitUntil(caches.open(cacheName).then(c=>c.addAll(['./','./index.html','./app.mjs','./plan.mjs','./jobs.mjs','./transfer.mjs','./queue.mjs','./mobile.mjs','./staging.mjs','./sha256.mjs','./folders.mjs','./manifest.webmanifest','./192.png','./512.png'])))
 self.onfetch=e=>{

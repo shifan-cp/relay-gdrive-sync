@@ -1,22 +1,21 @@
 ﻿import {plan} from '../web/plan.mjs'
 import assert from 'node:assert/strict'
 const files=h=>h?{'sub/file':{hash:h}}:{}
+assert.throws(()=>plan(files('A'),{},2),/one-way/)
 let count=0
-for(const mode of [0,1,2])
+for(const mode of [0,1])
 for(const old of [undefined,'A'])
 for(const l of [undefined,'A','B'])
 for(const r of [undefined,'A','C']){
  const actions=plan(files(l),files(r),mode,{'sub/file':old})
- assert.equal(actions.length,Number(l!==r))
- if(l!==r){
- const a=actions[0]
- if(mode===2&&l!==old&&r!==old)assert.equal(a.op,'Conflict')
- else{
- const up=mode===0||(mode===2&&l!==old)
- assert.equal(a.toDrive,up)
- assert.equal(a.op.startsWith('Delete'),!(up?l:r))
- assert.equal(a.op.startsWith('Replace'),Boolean(l&&r))
- }
+ const up=mode===0
+ const expected=Boolean(up?l:r)&&l!==r
+ assert.equal(actions.length,Number(expected))
+ if(expected){
+  const a=actions[0]
+  assert.equal(a.toDrive,up)
+  assert.equal(a.op.startsWith('Delete'),false)
+  assert.equal(a.op.startsWith('Replace'),Boolean(l&&r))
  }
  count++
 }
@@ -81,10 +80,10 @@ function fixture({existing,download='data',badWrite=false,ack=true}={}){
 }
 const good=fixture()
 await good.receive()
-assert.deepEqual(good.events,['write','close','read','receipt','delete'])
+assert.deepEqual(good.events,['write','close','read','receipt'])
 const retry=fixture({existing:'data'})
 await retry.receive()
-assert.deepEqual(retry.events,['read','receipt','delete'])
+assert.deepEqual(retry.events,['read','receipt'])
 for(const options of [{existing:'mine'},{badWrite:true},{download:'broken'},{ack:false}]){
  const f=fixture(options)
  await assert.rejects(f.receive())
@@ -132,7 +131,7 @@ await deliver({...waiting,name:destinationPath('Photos/Trips','pics/a.jpg')},dir
  device:waiting.appProperties.target,hash:digest,confirm:async()=>order.push('receipt'),remove:async()=>order.push('cleanup')
 })
 assert.deepEqual(created,['Photos','Trips','pics'])
-assert.deepEqual(order,['receipt','cleanup'])
+assert.deepEqual(order,['receipt'])
 console.log('Offline addressing and nested folder delivery checks passed')
 
 import {catalog,resolveInbox,folderPicker} from '../web/folders.mjs'
@@ -186,34 +185,34 @@ import {deliveryHistory} from '../web/transfer.mjs'
  const row=(id,kind,extra={})=>({id,name:id,createdTime:id,appProperties:{kind,sender:'pc',target:'phone',digest:'abc',...extra}})
  const rows=Array.from({length:35},(_,i)=>row('r'+(100+i),'receipt',{parcel:'done'+i}))
  rows.push(row('Phone','inbox',{device:'phone'}),row('a','routed'),row('b','parcel',{target:'name:tablet'}),
-  row('c','receipt',{parcel:'a'}),row('d','parcel',{sender:'other',target:'tablet'}))
+  {...row('c','receipt',{parcel:'a'}),name:'a'},row('d','parcel',{sender:'other',target:'tablet'}))
  const history=deliveryHistory(rows,{id:'pc'})
  assert.equal(history.recent.length,30)
  assert.equal(history.recent[0].name,'r134')
  assert.deepEqual(history.active.map(r=>[r.state,r.route]),[
-  ['Waiting','To tablet'],['Verified, cleanup pending','To Phone (phone)']
+  ['Waiting','To tablet']
  ])
  const incoming=deliveryHistory(rows,{id:'phone'})
- assert.equal(incoming.active.length,1)
- assert.equal(incoming.active[0].route,'From pc')
+ assert.equal(incoming.active.length,0)
+ assert.equal(incoming.recent[0].route,'From pc')
  assert.equal(deliveryHistory(rows,{id:'unrelated'}).recent.length,0)
  console.log('Transfer history, device visibility and receipt grouping passed')
 }
 
 import {bridgeSettings} from '../web/plan.mjs'
-for(const mode of [0,1,2]){
+for(const mode of [0,1]){
  for(const old of [undefined,'A']){
   const base={'sub/file':old}
   const left=plan(files('A'),{},mode,base,false)
   const right=plan({},files('A'),mode,base,false)
   assert.deepEqual(left.map(a=>a.op),mode===1?[]:['Create on Drive'])
   assert.deepEqual(right.map(a=>a.op),mode===0?[]:['Create on device'])
-  assert.equal(plan(files('A'),files('B'),mode,{},false)[0].op,mode===2?'Conflict':mode===0?'Replace on Drive':'Replace on device')
+  assert.equal(plan(files('A'),files('B'),mode,{},false)[0].op,mode===0?'Replace on Drive':'Replace on device')
  }
  const p={left:'pc-1',right:'pc-2',flow:String(mode),revision:'r1',erase:'no'}
  const left=bridgeSettings(p,p.left),right=bridgeSettings(p,p.right)
  assert.equal(left.mode,mode)
- assert.equal(right.mode,mode===2?2:1-mode)
+ assert.equal(right.mode,1-mode)
  assert.equal(right.waiting,mode===0)
  assert.equal(left.waiting,mode===1)
  assert.throws(()=>bridgeSettings(p,'wrong'))
@@ -223,7 +222,7 @@ for(const mode of [0,1,2]){
  p.erase='yes'
  assert.equal(bridgeSettings(p,p.right).waiting,mode===0)
  assert.equal(left.deletes,false)
- assert.equal(bridgeSettings(p,p.left).deletes,true)
+ assert.equal(bridgeSettings(p,p.left).deletes,false)
 }
 console.log('Direction, deletion policy, first sync and settings snapshot checks passed')
 
