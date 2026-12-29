@@ -22,7 +22,9 @@ export function enabled(env) {
 async function storageToken(env) {
   if (cache?.until>Date.now() && cache.refresh===env.STORAGE_REFRESH_TOKEN) return cache.token
   const result=await fetch('https://oauth2.googleapis.com/token',{
-    method:'POST',redirect:'error',body:new URLSearchParams({
+    // Workers at our compatibility date reject redirect: 'error'. Never
+    // follow a redirect with credentials. The !ok check rejects all 3xx.
+    method:'POST',redirect:'manual',body:new URLSearchParams({
       grant_type:'refresh_token',client_id:env.STORAGE_CLIENT_ID,
       client_secret:env.STORAGE_CLIENT_SECRET,refresh_token:env.STORAGE_REFRESH_TOKEN
     })

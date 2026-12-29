@@ -11,11 +11,15 @@ const call=(path,cookie='',body=null,headers={})=>worker.fetch(new Request(base+
 const batch=crypto.randomUUID(),part=crypto.randomUUID()
 const payload=JSON.stringify({operation:'write',batch,part,size:4})
 const scope='https://www.googleapis.com/auth/drive'
-let stored, rejectUpload=false, sessionUrl='https://www.googleapis.com/upload/drive/v3/files?upload_id=opaque'
+let stored, rejectUpload=false, redirectRenewal=true, sessionUrl='https://www.googleapis.com/upload/drive/v3/files?upload_id=opaque'
 globalThis.fetch=async (url,options={})=>{
   const u=new URL(url),auth=options.headers?.Authorization
   if(u.hostname==='oauth2.googleapis.com') {
-    if(options.body.get('client_id')==='dedicated')return Response.json({access_token:'server',expires_in:3600})
+    if(options.body.get('client_id')==='dedicated'){
+      assert.equal(options.redirect,'manual')
+      if(redirectRenewal)return Response.redirect('https://example.invalid/',307)
+      return Response.json({access_token:'server',expires_in:3600})
+    }
     const account=options.body.get('code')||options.body.get('refresh_token')
     return Response.json({refresh_token:account,access_token:account,scope:scope+' '+scope+'.appdata'})
   }
@@ -47,6 +51,10 @@ async function login(code){
 const a=await login('ownerA'), b=await login('ownerB')
 assert.equal((await call('storage-open','',payload)).status,403)
 assert.equal((await call('storage-open',a,payload,{'X-Relay-Session':'invalid'})).status,401)
+const redirected=await call('storage-open',a,payload)
+assert.equal(redirected.status,503)
+assert.equal(redirected.headers.get('X-Relay-Stage'),'renew')
+redirectRenewal=false
 const opened=await (await call('storage-open',a,payload)).json()
 assert(opened.ticket && !opened.ticket.includes('opaque'))
 assert.equal(stored.name,batch+'-'+part)
