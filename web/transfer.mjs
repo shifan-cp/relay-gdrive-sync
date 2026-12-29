@@ -208,7 +208,8 @@ export function transfers({
   onDevices,
   offerDownload,
   pickFolder,
-  resetDriveFiles
+  resetDriveFiles,
+  confirmShare
 }) {
   let self,
     account,
@@ -218,7 +219,8 @@ export function transfers({
   let uploadFolder,
     extra = null,
     sourceFiles = [],
-    googleName = ''
+    googleName = '',
+    primaryEmail = ''
   const primaryStorage = staging(api, request)
   const storageFor = (client) => (client ? staging(api, client.request) : primaryStorage)
   const status = (msg) => ($('deliveryStatus').textContent = msg)
@@ -274,6 +276,33 @@ export function transfers({
     else button(view, 'Pause', () => queue.stop(job))
     button(view, 'Cancel', () => queue.stop(job, true))
   })
+  // The storage account can write file bytes and grant file access. Only
+  // the signed-in account can address a device or publish a receipt.
+  async function publishDelivery(client, email, file, props, signal) {
+    if (!email || client !== extra || email !== primaryEmail) throw Error('Reconnect the sending accounts.')
+    const url = api + '/' + encodeURIComponent(file.id)
+    try {
+      await client.request(url + '/permissions?sendNotificationEmail=false', {
+        method: 'POST', signal, headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ type: 'user', role: 'reader', emailAddress: email })
+      })
+    } catch (error) {
+      if (signal?.aborted || error.retry) throw error
+      // A shared parent may already give the primary account access.
+    }
+    const readable = await request(url + '?fields=id,size,sha256Checksum,capabilities(canDownload)', { signal })
+      .catch(error => {
+        if (signal?.aborted || error.retry) throw error
+        throw Error('Copy stored, but ' + email + ' cannot read it. Grant that account access and retry, or send using your primary Drive.')
+      })
+    if (readable.id !== file.id || readable.capabilities?.canDownload !== true ||
+        readable.sha256Checksum !== props.digest || Number(readable.size) !== Number(file.size))
+      throw Error('The primary account could not verify this copy. Check Drive download permissions and retry.')
+    if (client !== extra || email !== primaryEmail) throw Error('Sending account changed.')
+    const notice = await create(file.name, { ...props, kind: 'delivery', fileId: file.id,
+      bytes: String(file.size) }, null, signal)
+    if (!notice.id) throw Error('Could not confirm the transfer notice.')
+  }
   async function sendItem(job, item, signal, progress) {
     const send = job.client?.request || request
     const { name, file } = item
@@ -307,12 +336,24 @@ export function transfers({
         )
       })
       if (found) return
+      if (job.client && !item.stored) {
+        const stored = (await listRecords('drive', send)).find(r =>
+          r.ownedByMe && r.appProperties.kind === 'stored' && r.appProperties.part === item.id &&
+          r.parents?.includes(job.stage) && r.sha256Checksum === item.digest)
+        if (stored) item.stored = stored.id
+      }
     }
+    const publish = () => publishDelivery(job.client, job.email,
+      { id: item.stored, name, size: file.size }, props, signal)
+    if (item.stored) return publish()
     const parent = job.drive
       ? await driveParent(job.drive, item, send)
       : await storageFor(job.client).begin(job)
     if (!parent) return
-    if (!job.drive) Object.assign(props, { protocol: version, stage: parent })
+    if (!job.drive && !job.client) Object.assign(props, { protocol: version, stage: parent })
+    const metadata = !job.drive && job.client
+      ? { protocol: version, kind: 'stored', part: item.id }
+      : props
     item.started = true
     signal.throwIfAborted()
     let result
@@ -332,15 +373,19 @@ export function transfers({
             body: JSON.stringify({
               name: job.drive ? file.name : name,
               parents: [parent],
-              appProperties: job.drive ? props : { protocol: version, ...props }
+              appProperties: metadata
             })
           },
           'upload'
         )
       const put = (url, options, type) => send(url, { ...options, signal: timed() }, type)
       result = await uploadChunks(item, file, open, put, progress, signal)
-    } else result = await create(job.drive ? file.name : name, props, file, timed(), parent, send)
+    } else result = await create(job.drive ? file.name : name, metadata, file, timed(), parent, send)
     if (!result.id || result.sha256Checksum !== item.digest) throw Error('Could not verify ' + name)
+    if (!job.drive && job.client) {
+      item.stored = result.id
+      await publish()
+    }
   }
   async function records() {
     const client = extra
@@ -354,17 +399,17 @@ export function transfers({
           })
         : []
     ])
-    // Mobile uploads store a private pointer in the primary account. Only a
-    // Drive file ID is accepted here, never a URL or access token.
-    const pointers = privateRows.filter(r => r.appProperties.kind === 'mobile')
-    const mobile = pointers.flatMap(row => {
+    const pointers = privateRows.filter(r => ['mobile', 'delivery'].includes(r.appProperties.kind))
+    const deliveries = new Map()
+    for (const row of pointers) {
       const p = row.appProperties
       if (!/^[a-zA-Z0-9_-]+$/.test(p.fileId || '') || !/^[a-f0-9]{64}$/.test(p.digest) ||
-          !/^\d+$/.test(p.bytes) || Number(p.bytes) > limit || !p.sender || !p.target) return []
-      return [{ id: p.fileId, name: row.name, size: p.bytes, createdTime: row.createdTime,
-        appProperties: { ...p, kind: 'parcel' }, client: client && client.id === p.storage ? client : null }]
-    })
-    return pendingRecords([...privateRows, ...main, ...other, ...mobile])
+          !/^\d+$/.test(p.bytes) || Number(p.bytes) > limit || !p.sender || !p.target) continue
+      deliveries.set(p.fileId, { id: p.fileId, name: row.name, size: p.bytes, createdTime: row.createdTime,
+        sha256Checksum: p.digest, appProperties: { ...p, kind: 'parcel' } })
+    }
+    const legacy = other.filter(row => !deliveries.has(row.id))
+    return pendingRecords([...privateRows, ...main, ...legacy, ...deliveries.values()])
   }
   async function visibleRecords(client) {
     const visible = await listRecords('drive', client?.request || request)
@@ -496,6 +541,12 @@ export function transfers({
       const view = card($('outgoing'), files[0].name.split('/')[0] + ' → ' + device)
       view.bar.hidden = true
       view.detail.textContent = files.length + ' waiting in Drive'
+      const older = files.filter(file => file.client && file.appProperties.stage)
+      if (older.length) button(view, 'Enable primary account download', () => locked(async () => {
+        if (!await confirmShare(primaryEmail, older.length)) return
+        for (const file of older) await publishDelivery(file.client, primaryEmail, file, file.appProperties)
+        await check()
+      }))
     }
     const { active, recent } = deliveryHistory(rows, self)
     const summary = document.createElement('strong')
@@ -528,8 +579,6 @@ export function transfers({
     const send = item.client?.request || request
     if (confirmedDelivery(item, rows, self)) return
     const p = item.appProperties
-    if (p.needsDrive === 'yes' && !item.client)
-      throw Error('Connect the storage Drive on Home, then retry.')
     const inbox = destinations.get(p.batch || item.id)
     if (!inbox) throw Error('Choose a download folder first.')
     const state = partials.get(item.id) || {}
@@ -571,10 +620,16 @@ export function transfers({
       warning = ' Could not update last seen.'
     }
     const waiting = rows.filter((r) => isParcel(r.appProperties) && intendedFor(r, rows, self))
-    const blocked = waiting.filter(r => r.appProperties.needsDrive === 'yes' && !r.client)
+    // Older Android versions marked unshared copies. Retry as the primary
+    // account so granting access in Drive repairs them without a new login.
+    for (const item of waiting.filter(r => r.appProperties.needsDrive === 'yes')) {
+      const info = await request(api + '/' + item.id + '?fields=capabilities(canDownload)').catch(() => null)
+      item.blocked = !info?.capabilities?.canDownload
+    }
+    const blocked = waiting.filter(r => r.blocked)
     if (blocked.length) {
       $('receiveExtra').open = true
-      $('receiveHelp').textContent = blocked.length + ' waiting. Connect the storage Drive below to download.'
+      $('receiveHelp').textContent = blocked.length + ' waiting. Share the original file with ' + primaryEmail + ' from the sender and check again.'
     } else if (self.name) {
       $('receiveHelp').textContent = 'Select ' + self.name + ' (' + self.id.slice(0, 6) +
         ') on your phone. ' + waiting.length + ' waiting. Choose a download folder when prompted.'
@@ -604,7 +659,7 @@ export function transfers({
     let delivered = 0
     for (const [key, items] of groups) {
       if (destinations.has(key) || deferred.has(key) || paused.has(key)) continue
-      if (items[0].appProperties.needsDrive === 'yes' && !items[0].client) continue
+      if (items.some(item => item.blocked)) continue
       const sender = items[0].appProperties.phone ||
         registrations.find((r) => r.appProperties.device === items[0].appProperties.sender)?.name ||
         'another device'
@@ -633,9 +688,9 @@ export function transfers({
       view.detail.textContent = 'Waiting · ' + fileCount(items.length)
       function controls() {
         view.actions.replaceChildren()
-        if (items[0].appProperties.needsDrive === 'yes' && !items[0].client) {
-          view.detail.textContent = 'On Home, connect the storage Drive to download this file.'
-          button(view, 'Connect storage Drive', () => $('connectDrive').requestSubmit())
+        if (items.some(item => item.blocked)) {
+          view.detail.textContent = 'The sender needs to share this file with ' + primaryEmail + '.'
+          button(view, 'Check access again', poll)
         } else if (!destinations.has(key)) {
           view.detail.textContent = fileCount(items.length) + ' waiting'
           button(view, 'Download files', () => {
@@ -746,12 +801,12 @@ export function transfers({
     if (uploadFolder && uploadFolder.target !== target) clearLocation()
     $('sendOptions').hidden = !target
     if ($('source').value !== 'drive')
-      $('accountLabel').textContent = direct ? 'Destination account' : '3. Transfer Drive'
+      $('accountLabel').textContent = direct ? 'Destination account' : '3. Storage Drive'
     $('storagePurpose').textContent = direct ? 'Destination folder' : 'Transfer folder'
     $('storageHint').textContent = direct
       ? 'These copies stay in the folder you choose.'
       : 'The receiver chooses where to download. Copies stay in Drive. Choose a private folder.' +
-        (selectedClient() ? ' Connect this same extra Drive on the receiving device too.' : '')
+        (selectedClient() ? ' Relay will request file access for ' + primaryEmail + '. The receiver uses that account only.' : '')
     $('newTarget').hidden = target !== 'new'
     const device = registrations.find((r) => r.appProperties.device === target)
     $('presence').textContent = device ? presence(device.appProperties.seen) : ''
@@ -875,6 +930,10 @@ export function transfers({
           ? sourceFiles[0].path.split('/')[0]
           : files[0].webkitRelativePath?.split('/')[0] || group || files[0].name
       const route = registration?.name || destinationName
+      if (!direct && location.client) {
+        if (!primaryEmail) throw Error('Sign in again to confirm your primary email.')
+        if (!await confirmShare(primaryEmail, files.length)) return
+      }
       queue.add({
         title:
           label +
@@ -883,6 +942,7 @@ export function transfers({
           ' · ' +
           (location.client?.email || $('profileEmail').value),
         account,
+        email: primaryEmail,
         sender: self.id,
         drive: direct ? location : null,
         client: location.client,
@@ -944,6 +1004,7 @@ export function transfers({
     }
     self = null
     account = id
+    primaryEmail = user.emailAddress || ''
     extra = null
     clearLocation()
     $('driveAccount').replaceChildren(new Option(user.emailAddress || 'My Google Drive', 'primary'))

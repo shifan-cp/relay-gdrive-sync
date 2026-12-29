@@ -16,6 +16,8 @@ public class DeviceTest extends Instrumentation {
     private static final byte[] data=new byte[4194304+31];
     private static boolean shared, retried, restricted;
     private static String receipt;
+    private static String uploaded;
+    private static boolean fallbackUsed;
     private static int offset;
     static void require(boolean ok) {
         if (!ok) throw new AssertionError("Unexpected Drive operation");
@@ -41,18 +43,25 @@ public class DeviceTest extends Instrumentation {
                 .putExtra("size",(long)data.length).putExtra("filename","report.bin")
                 .putExtra("owner","primary").putExtra("targetDevice","desktop")
                 .putExtra("secondary",true).putExtra("storageId","storage");
-            for(boolean deny:new boolean[]{false,true}) {
-                restricted=deny;
+            for(int mode=0;mode<3;mode++) {
+                restricted=mode!=0;
+                fallbackUsed=false;
                 retried=shared=false;
                 offset=0;
                 receipt=null;
-                relay.send(c,job,()->false,n -> require(n<=data.length));
+                try {
+                    relay.send(c,job.putExtra("fallback",mode==2),()->false,n -> require(n<=data.length));
+                } catch(Relay.Problem e) {
+                    require(mode==1 && receipt==null && !fallbackUsed && e.getMessage().contains("Stored but not sent"));
+                    continue;
+                }
+                require(mode!=1 && fallbackUsed==(mode==2));
                 require(shared && retried && offset==data.length);
                 JSONObject info=new JSONObject(receipt);
                 require(info.getJSONArray("parents").getString(0).equals("appDataFolder"));
                 JSONObject p=info.getJSONObject("appProperties");
-                require(p.getString("fileId").equals("remote") && p.getString("target").equals("desktop"));
-                require(p.getString("needsDrive").equals(deny?"yes":"no"));
+                require(p.getString("fileId").equals(mode==2?"fallback":"remote") && p.getString("target").equals("desktop"));
+                require(!p.has("needsDrive") && !p.has("storage"));
             }
             relay.logout();
             result.putString("result","RELAY_TRANSFER_PASSED");
@@ -91,8 +100,15 @@ public class DeviceTest extends Instrumentation {
                 } else if(path.endsWith("/about")) {
                     response=new JSONObject().put("user",new JSONObject().put("emailAddress",role+"@example.test").put("permissionId",role)).toString();
                 } else if(path.startsWith("/upload/")) {
-                    require("Bearer storage".equals(auth));
-                    if(getRequestMethod().equals("POST"))return 200;
+                    if (getRequestMethod().equals("POST")) {
+                        if ("Bearer primary".equals(auth)) {
+                            require(restricted && shared);
+                            fallbackUsed=true;
+                        }
+                        offset=0;
+                        return 200;
+                    }
+                    require((fallbackUsed?"Bearer primary":"Bearer storage").equals(auth));
                     if(body.size()==0) { retried=true; return 308; }
                     byte[] chunk=body.toByteArray();
                     for(int i=0;i<chunk.length;i++)require(chunk[i]==data[offset+i]);
@@ -100,7 +116,12 @@ public class DeviceTest extends Instrumentation {
                     if(offset<data.length)return 503;
                     StringBuilder digest=new StringBuilder();
                     for(byte b:MessageDigest.getInstance("SHA-256").digest(data))digest.append(String.format(Locale.US,"%02x",b&255));
-                    response=new JSONObject().put("id","remote").put("size",data.length).put("sha256Checksum",digest.toString()).toString();
+                    response=new JSONObject().put("id",fallbackUsed?"fallback":"remote").put("size",data.length).put("sha256Checksum",digest.toString()).toString();
+                    uploaded=response;
+                } else if(path.endsWith("/files/remote")) {
+                    require("Bearer primary".equals(auth) && shared);
+                    if(restricted)return 403;
+                    response=new JSONObject(uploaded).put("capabilities",new JSONObject().put("canDownload",true)).toString();
                 } else if(path.endsWith("/permissions")) {
                     require("Bearer storage".equals(auth));
                     JSONObject grant=new JSONObject(body.toString("UTF-8"));

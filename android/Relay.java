@@ -228,6 +228,13 @@ final class Relay {
         }
     }
 
+    private static JSONObject uploadFile(Context context, Intent intent, Upload upload, BooleanSupplier stop,
+                                         LongConsumer progress) throws Exception {
+        try(InputStream in=context.getContentResolver().openInputStream(intent.getData())) {
+            if (in==null) throw new Problem("Cannot open this file.");
+            return upload.send(intent.getStringExtra("filename"),intent.getLongExtra("size",-1),in,stop,progress);
+        }
+    }
     String send(Context context, Intent intent, BooleanSupplier stop, LongConsumer progress) throws Exception {
         String name=intent.getStringExtra("filename"), target=intent.getStringExtra("targetDevice");
         long size=intent.getLongExtra("size",-1);
@@ -243,34 +250,55 @@ final class Relay {
             prefs.edit().putString("sender",sender).apply();
         }
         Upload upload=new Upload(secondary?session(role):primary);
-        JSONObject file;
-        try(InputStream in=context.getContentResolver().openInputStream(intent.getData())) {
-            if (in==null) throw new Problem("Cannot open this file.");
-            file=upload.send(name,size,in,stop,progress);
-        }
+        JSONObject file=uploadFile(context,intent,upload,stop,progress);
         String id=file.getString("id");
         check(stop);
-        boolean restricted=false;
+        boolean usedFallback=false;
+        String primaryToken=grant(primary);
         if (secondary) {
+            String url=API+"files/"+Uri.encode(id);
             try {
-                json(API+"files/"+Uri.encode(id)+"/permissions?sendNotificationEmail=false",upload.token,
+                json(url+"/permissions?sendNotificationEmail=false",upload.token,
                     new JSONObject().put("type","user").put("role","reader").put("emailAddress",get("primaryEmail")));
-            } catch (IOException denied) { restricted=true; }
+            } catch (IOException denied) { /* Access may already exist. Verify independently below. */ }
+            boolean readable=false;
+            for(int attempt=0;attempt<3 && !readable;attempt++) {
+                check(stop);
+                if(attempt>0) Thread.sleep(attempt*1000L);
+                try {
+                    JSONObject info=json(url+"?fields=id,size,sha256Checksum,capabilities(canDownload)",primaryToken,null);
+                    readable=id.equals(info.optString("id")) && info.optLong("size",-1)==size &&
+                        file.getString("sha256Checksum").equals(info.optString("sha256Checksum")) &&
+                        info.getJSONObject("capabilities").optBoolean("canDownload");
+                } catch (IOException denied) { /* A new permission may take time to propagate. */ }
+            }
+            if(!readable) {
+                if(!intent.getBooleanExtra("fallback",false))
+                    throw new Problem("Stored but not sent. Your primary account cannot download this copy. Uncheck Store in and send again.");
+                check(stop);
+                progress.accept(0);
+                JSONObject second=uploadFile(context,intent,new Upload(primary),stop,progress);
+                if(!file.getString("sha256Checksum").equals(second.getString("sha256Checksum")))
+                    throw new Problem("Source changed between uploads. Review the saved copies and send again.");
+                id=second.getString("id");
+                primaryToken=grant(primary);
+                usedFallback=true;
+            }
         }
         String batch=UUID.randomUUID().toString();
         JSONObject props=new JSONObject().put("protocol",PROTOCOL).put("kind","mobile")
-            .put("fileId",id).put("storage",get(role+"Id")).put("needsDrive",restricted?"yes":"no")
+            .put("fileId",id)
             .put("sender",sender).put("phone","Android").put("target",target)
             .put("batch",batch).put("part",batch).put("total","1").put("bytes",Long.toString(size))
             .put("digest",file.getString("sha256Checksum"));
         check(stop);
         try {
-            json(API+"files?fields=id",grant(primary),new JSONObject().put("name",name)
+            json(API+"files?fields=id",primaryToken,new JSONObject().put("name",name)
                 .put("parents",new JSONArray().put("appDataFolder")).put("appProperties",props)).getString("id");
         } catch (Exception e) {
             throw new Problem("Uploaded to My Drive, but the PC was not notified. Check your primary sign-in.");
         }
-        return restricted ? "Uploaded. Connect the storage Drive on PC Home to download." :
-            "Uploaded. Open Relay on the PC and choose a download folder.";
+        return (usedFallback ? "Sent using primary storage. Both copies remain." : "Uploaded.") +
+            " Open Relay on PC with "+get("primaryEmail")+" and choose a folder.";
     }
 }

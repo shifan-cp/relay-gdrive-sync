@@ -83,15 +83,14 @@
         <h1>Sync overview</h1>
         <article class="panel">
           <h2>Receive from your phone</h2>
+          <small>Sign in with the same primary email on both devices. Only the sender needs the storage Drive.</small>
           <p id="receiveHelp">Save a device name in Profile, then select it on your phone.</p>
           <button class="primary" id="checkIncoming">Check incoming files</button>
           <details id="receiveExtra">
             <summary>Missing a file from another Drive?</summary>
-            <p>Keep your main account signed in. Connect the storage account here for older transfers or files that could not be shared. Ordinary Drive copies have no receiver. Use Browse Drive to download those.</p>
-            <button id="receiveConnect">Connect storage Drive</button>
-            <button id="receiveCheck">Check sign-in</button>
-            <button id="receiveBrowse">Browse Drive</button>
-            <small id="receiveAccount" role="status"></small>
+            <p>Check the device name and six-character ID on the sender. For an older browser transfer, choose Enable primary account download in Activity on the sending device. For a restricted Android transfer, share the file with your primary email in Drive and check again.</p>
+            <p>Copy only files have no recipient. Find them in Shared with me after sharing.</p>
+            <button id="receiveBrowse">Browse primary Drive</button>
           </details>
         </article>
         <article class="overview">
@@ -184,7 +183,7 @@
                 <div class="locationBox" id="storageChoice">
                   <div id="accountPicker">
                     <label
-                      ><span id="accountLabel">3. Transfer Drive</span
+                      ><span id="accountLabel">3. Storage Drive</span
                       ><select id="driveAccount"></select
                     ></label>
                     <form id="connectDrive" action="/auth/drive-login" method="post" target="_blank">

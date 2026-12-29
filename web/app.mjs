@@ -1184,6 +1184,12 @@ function resetDriveFiles() {
   $('fileSelection').textContent = 'Choose files from one Drive folder. Existing local files stay untouched.'
 }
 const initDelivery = transfers({
+  confirmShare: async (email, count) => {
+    const text = document.createElement('p')
+    text.textContent = 'Allow ' + email + ' to read ' + count + (count === 1 ? ' file' : ' files') +
+      ' from the storage Drive? Your receiving device will use only this primary account.'
+    return ask('Confirm file access', text, 'Allow & send', 'Cancel')
+  },
   api,
   request,
   run,
@@ -1202,20 +1208,15 @@ $('checkIncoming').onclick = () => {
   page('activity')
   $('refreshActivity').click()
 }
-$('receiveConnect').onclick = () => $('connectDrive').requestSubmit()
-$('receiveCheck').onclick = () => $('checkDrive').click()
 $('receiveBrowse').onclick = () => {
   page('send')
   $('source').value = 'drive'
   $('source').onchange()
   $('downloadTarget').value = 'local'
   $('downloadTarget').onchange()
-  if (attached) $('driveAccount').value = attached.id
+  $('driveAccount').value = 'primary'
   $('selectDriveFiles').click()
 }
-new window.MutationObserver(() => {
-  $('receiveAccount').textContent = $('driveMessage').textContent
-}).observe($('driveMessage'), { childList: true })
 let attached = null
 $('checkAccess').onclick = () =>
   run(async () => {

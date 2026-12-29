@@ -1,6 +1,6 @@
 # Relay for Android
 
-Download **Relay-0.2.0.apk** from [GitHub Releases](https://github.com/shifan-cp/relay-gdrive-sync/releases/tag/android-v0.2.0) while signed in to an account with repository access. Check the SHA-256 and install over 0.1.0 on Android 8.0 or newer.
+Download **Relay-0.2.1.apk** from [GitHub Releases](https://github.com/shifan-cp/relay-gdrive-sync/releases/tag/android-v0.2.1) without signing into GitHub. Check the SHA-256 and install over your previous version on Android 8.0 or newer.
 
 ## Send from Android to PC
 
@@ -10,7 +10,7 @@ Download **Relay-0.2.0.apk** from [GitHub Releases](https://github.com/shifan-cp
 4. Tap **Refresh receivers**, choose the matching PC, then **Choose file → Send to device → Upload & send**. Allow notifications to track the upload. You can switch apps while the foreground service works.
 5. Open the same PC browser profile later. Choose a download folder when prompted. If you deferred it, open **Activity → Downloads**. Drive retains the copy in My Drive.
 
-If Drive blocks sharing, connect the storage account on PC under **Home → Missing a file from another Drive?** and check incoming files. **Copy only** and 0.1.0 copies have no recipient. Use **Browse Drive** under the same menu to download them manually.
+Only the phone needs the storage account. If it cannot share the file with your primary account, Relay can upload a second copy to primary storage when you enable that option in the confirmation dialog. Both copies use space. Otherwise, uncheck **Store in** and resend. For older restricted transfers, share the file with your primary account in Drive and check again on PC. **Copy only** files have no recipient. After sharing, find them under **Browse primary Drive → Shared with me**.
 
 Send one nonempty file of known size up to 15 GiB. Relay retries interrupted chunks while the service runs. Force stops, reboot, long outages or Android time limits can require a new send. Check Drive for copies before retrying. The browser dashboard handles folder pairs and PC-to-phone reception.
 

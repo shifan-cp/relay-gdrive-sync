@@ -243,17 +243,30 @@ assert.equal(createdFolder.name,'Incoming')
 assert.equal($('heading').textContent,'Shared with me / Work / Incoming')
 await click('Use this folder')
 assert.match($('uploadPath').textContent,/Incoming/)
-const uploads=[],stages=[]
+const uploads=[],stages=[],notices=[],permissions=[]
+const sampleDigest=Buffer.from(await crypto.subtle.digest('SHA-256',Buffer.from('sample'))).toString('hex')
 globalThis.fetch=async(input,opts={})=>{
  const u=new URL(input,location.href)
  const auth=opts.headers?.Authorization
  if(u.pathname==='/auth/drive-token')return Response.json({token:'second',seconds:3600})
  if(u.pathname.endsWith('about')&&auth==='Bearer second')return Response.json({user:{permissionId:'secondary',emailAddress:'extra@example.test'}})
+ if(u.pathname.endsWith('/payload/permissions')){
+  permissions.push({auth,grant:JSON.parse(opts.body)})
+  return Response.json({id:'self'})
+ }
+ if(u.pathname.endsWith('/payload')){
+  assert.equal(auth,'Bearer fake')
+  return Response.json({id:'payload',capabilities:{canDownload:true},sha256Checksum:sampleDigest,size:'6'})
+ }
  if(opts.method==='POST'&&u.pathname.endsWith('/files')){
   if(opts.body instanceof Blob){
    const meta=JSON.parse((await opts.body.text()).split('\r\n')[3])
+   if(meta.parents[0]==='appDataFolder'){
+    notices.push({auth,meta})
+    return Response.json({id:'notice'})
+   }
    uploads.push({auth,meta})
-   return Response.json({id:'payload',sha256Checksum:meta.appProperties.digest})
+   return Response.json({id:'payload',sha256Checksum:sampleDigest})
   }
   const props=JSON.parse(opts.body)
   stages.push({auth,props})
@@ -281,6 +294,12 @@ for(const dest of ['other','drive']){
  await click('Use this folder')
  $('queueFiles').click()
  await wait()
+ if(dest==='other'){
+  assert(modal.textContent.includes('sample@example.test'))
+  assert.equal(permissions.length,0)
+  $('confirm').click()
+  await wait()
+ }
  assert.equal($('uploadPath').textContent,'No folder selected')
 }
 assert.equal(stages.length,1)
@@ -289,10 +308,17 @@ assert.equal(stages[0].auth,'Bearer second')
 assert.equal(uploads.length,2)
 assert.deepEqual(uploads.map(u=>u.auth),['Bearer second','Bearer second'])
 assert.deepEqual(uploads.map(u=>u.meta.parents[0]),['temporary','root'])
+assert.equal(uploads[0].meta.appProperties.target,undefined)
+assert.deepEqual(permissions,[{auth:'Bearer second',grant:{type:'user',role:'reader',emailAddress:'sample@example.test'}}])
+assert.equal(notices.length,1)
+assert.equal(notices[0].auth,'Bearer fake')
+assert.equal(notices[0].meta.appProperties.target,'other')
+assert.equal(notices[0].meta.appProperties.fileId,'payload')
 console.log('Per-send selection and secondary storage routing passed')
 const {transfers}=await import('../web/transfer.mjs')
 const stageRow={...stages[0].props,id:'temporary',ownedByMe:true}
-const payload={...uploads[0].meta,id:'payload',ownedByMe:true,createdTime:'2026-12-01',size:file.size,sha256Checksum:uploads[0].meta.appProperties.digest}
+const payload={...uploads[0].meta,id:'payload',ownedByMe:true,createdTime:'2026-12-01',size:file.size,sha256Checksum:sampleDigest,
+ appProperties:{...notices[0].meta.appProperties,kind:'parcel',stage:'temporary'}}
 const order=[]
 let saved,removed=false
 const receipts=[]
@@ -344,10 +370,11 @@ const pointer={id:'notice',name:'note.txt',createdTime:'2026-12-03',appPropertie
  fileId:'mobile-file',digest:payload.sha256Checksum,bytes:String(file.size),storage:'secondary',needsDrive:'no'}}
 const mobileRows=[pointer]
 const reads=[]
-let mobileSaved,dialogs=0
+let mobileSaved,dialogs=0,canRead=false
 const incoming=transfers({api:'https://www.googleapis.com/drive/v3/files',
  request:async(url,opts={})=>{
   if(url.includes('alt=media')){reads.push('primary');return file}
+  if(url.includes('/blocked?'))return {capabilities:{canDownload:canRead}}
   if(opts.method==='POST'){
    const info=JSON.parse((await opts.body.text()).split('\r\n')[3])
    const receipt={...info,id:'ok-'+reads.length,createdTime:'2026-12-05'}
@@ -359,7 +386,7 @@ const incoming=transfers({api:'https://www.googleapis.com/drive/v3/files',
  run:async fn=>{running=true;try{await fn()}finally{running=false}},
  onDevices:()=>{},resetDriveFiles:()=>{},checkInbox:async()=>{},
  offerDownload:async(sender,items)=>{
-  assert.equal(sender,'Android')
+  if(items[0].id!=='payload')assert.equal(sender,'Android')
   dialogs++
   return {async getFileHandle(name,opts){
    if(!opts?.create)throw new DOMException('missing','NotFoundError')
@@ -375,12 +402,21 @@ mobileRows.push({...pointer,id:'second',appProperties:{...pointer.appProperties,
 $('refreshActivity').click()
 await wait()
 assert.equal(dialogs,1)
-assert.match($('receiveHelp').textContent,/Connect the storage Drive/)
+assert.match($('receiveHelp').textContent,/Share the original file/)
+canRead=true
+$('refreshActivity').click()
+await wait()
+assert.deepEqual(reads,['primary','primary'])
+mobileRows.push({...notices[0].meta,id:'webNotice',createdTime:'2026-12-05'})
+$('refreshActivity').click()
+await wait()
+assert.deepEqual(reads,['primary','primary','primary'])
+mobileRows.push({...pointer,id:'another',appProperties:{...pointer.appProperties,fileId:'with-extra'}})
 incoming.attach({...extra,request:async url=>{
  if(url.includes('alt=media')){reads.push('secondary');return file}
  return {files:[]}
 }},true)
 await wait()
-assert.deepEqual(reads,['primary','secondary'])
+assert.deepEqual(reads,['primary','primary','primary','primary'])
 assert.equal($('downloadCount').textContent,'0 waiting')
-console.log('Android to PC delivery, secondary permissions fallback and receipt deduplication passed')
+console.log('Browser and Android deliveries use the primary account, including after repairing a restricted share')

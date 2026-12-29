@@ -165,11 +165,15 @@ public final class MainActivity extends Activity {
         Intent job=new Intent(this,CopyService.class).setData(source)
             .putExtra("filename",name).putExtra("size",size).putExtra("targetDevice",ids.get(index))
             .putExtra("secondary",other).putExtra("storageId",relay.get(role+"Id")).putExtra("owner",relay.get("primaryId"));
-        new AlertDialog.Builder(this).setTitle("Send to "+devices.getSelectedItem()+"?")
+        CheckBox fallback=new CheckBox(this);
+        fallback.setText("If sharing fails, also upload a copy to "+relay.get("primaryEmail")+". This uses both accounts’ storage.");
+        AlertDialog.Builder dialogBuilder=new AlertDialog.Builder(this);
+        if (other) dialogBuilder.setView(fallback);
+        dialogBuilder.setTitle("Send to "+devices.getSelectedItem()+"?")
             .setMessage(name+"\n\nA copy stays in My Drive of "+relay.get(role+"Email")+"."+
-                (other?" Relay will give "+relay.get("primaryEmail")+" read access to this file only.":""))
+                (other?" Relay will give "+relay.get("primaryEmail")+" read access to this file only. Sign in on the PC with that primary account.":""))
             .setNegativeButton("Cancel",null).setPositiveButton("Upload & send",(dialog,which) -> {
-                startForegroundService(job);
+                startForegroundService(job.putExtra("fallback",other && fallback.isChecked()));
                 source=null;
             }).show();
     }

@@ -51,7 +51,8 @@ export function mobileFolders(ask, accountId) {
     add('summary', 'Download through Google Drive', fallback)
     add(
       'p',
-      'Open each file with the Google account that holds it. Your browser or Drive app controls where it saves. In the Drive app, use Download or Save to Files.',
+      (sender ? 'Open each file with your primary Relay account. ' : 'Open each file with the selected Drive account. ') +
+        'Your browser or Drive app controls where it saves. In the Drive app, use Download or Save to Files.',
       fallback
     )
     const opened = new Set()
