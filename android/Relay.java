@@ -208,7 +208,8 @@ final class Relay {
                 }
                 byte[] meta=info.toString().getBytes(UTF_8);
                 write(open,meta,0,meta.length);
-                if (open.getResponseCode()!=200) throw new Problem("Drive could not start the upload. Check account access and quota.");
+                int status=open.getResponseCode();
+                if (status!=200) throw new Problem(Transfer.openError(temporary,status,open.getHeaderField("X-Relay-Stage")));
                 if(temporary) {
                     ticket=read(open).getString("ticket");
                     url=HOST+"/auth/storage-chunk";

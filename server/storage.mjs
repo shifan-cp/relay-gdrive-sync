@@ -5,7 +5,11 @@ const storeKind = 'relay-temp-v1'
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/
 const safeId = /^[a-zA-Z0-9_-]{1,120}$/
 const headers = { 'Cache-Control':'no-store', 'X-Content-Type-Options':'nosniff' }
-const fail = status => Response.json({ unavailable:true }, { status, headers })
+const fail = (status,stage) => Response.json({ unavailable:true }, { status,
+  headers:stage?{...headers,'X-Relay-Stage':stage}:headers })
+class StorageFailure extends Error {
+  constructor(stage) { super(); this.stage=stage }
+}
 const ok = data => Response.json(data,{headers})
 const identity = token => ({Authorization:'Bearer '+token})
 let cache
@@ -23,9 +27,9 @@ async function storageToken(env) {
       client_secret:env.STORAGE_CLIENT_SECRET,refresh_token:env.STORAGE_REFRESH_TOKEN
     })
   })
-  if (!result.ok) throw Error()
+  if (!result.ok) throw new StorageFailure('renew')
   const data=await result.json()
-  if (!data.access_token) throw Error()
+  if (!data.access_token) throw new StorageFailure('renew')
   cache={refresh:env.STORAGE_REFRESH_TOKEN,token:data.access_token,until:Date.now()+1000*(data.expires_in-120)}
   return data.access_token
 }
@@ -39,9 +43,9 @@ async function drive(url,token,options={}) {
 async function list(token,q,fields) {
   const query=new URLSearchParams({q:'trashed=false and '+q,fields:'nextPageToken,incompleteSearch,files('+fields+')',pageSize:1000})
   const response=await drive(files+'?'+query,token)
-  if (!response.ok) throw Error()
+  if (!response.ok) throw new StorageFailure('list')
   const rows=await response.json()
-  if(rows.incompleteSearch||!rows.files)throw Error()
+  if(rows.incompleteSearch||!rows.files)throw new StorageFailure('list')
   return rows
 }
 
@@ -54,13 +58,21 @@ async function folder(token) {
     method:'POST',headers:{'Content-Type':'application/json'},
     body:JSON.stringify({name:'Relay temporary uploads',mimeType:'application/vnd.google-apps.folder',appProperties:props})
   })
-  if(!created.ok)throw Error()
+  if(!created.ok)throw new StorageFailure('folder')
   return (await created.json()).id
 }
 
 // A transfer ID labels a batch. Access requires the signed-in primary session,
 // and a short-lived, session-bound ticket for one specific upload or download.
 export async function openStorage(env, grant, params, seal) {
+  try { return await startStorage(env,grant,params,seal) }
+  catch(error) {
+    if(error instanceof StorageFailure)return fail(503,error.stage)
+    throw error
+  }
+}
+
+async function startStorage(env, grant, params, seal) {
   if(!enabled(env))return fail(503)
   const about=await drive('https://www.googleapis.com/drive/v3/about?fields=user(permissionId)',grant)
   if(!about.ok)return fail(401)
@@ -90,7 +102,13 @@ export async function openStorage(env, grant, params, seal) {
     body:JSON.stringify({name:batch+'-'+part,parents:[parent],appProperties:{kind:storeKind,owner,batch,part}})
   })
   const location=response.headers.get('location')
-  if(!response.ok||!location?.startsWith('https://www.googleapis.com/upload/drive/'))return fail(503)
+  if(!response.ok){
+    const reason=await response.json().then(data=>data.error?.errors?.[0]?.reason).catch(()=>null)
+    if(reason==='storageQuotaExceeded')return fail(507,'quota')
+    if(response.status===429||['rateLimitExceeded','userRateLimitExceeded'].includes(reason))return fail(429,'limit')
+    return fail(503,'create')
+  }
+  if(!location?.startsWith('https://www.googleapis.com/upload/drive/'))return fail(503,'location')
   return ok({ticket:await seal({location,size})})
 }
 

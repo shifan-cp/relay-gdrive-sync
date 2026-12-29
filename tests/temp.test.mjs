@@ -6,12 +6,12 @@ const env={SESSION_KEY:Buffer.from(crypto.getRandomValues(new Uint8Array(32))).t
   GOOGLE_CLIENT_ID:'test',GOOGLE_CLIENT_SECRET:'fake',STORAGE_CLIENT_ID:'dedicated',
   STORAGE_CLIENT_SECRET:'fake',STORAGE_REFRESH_TOKEN:'refresh',STORAGE_ENABLED:'true'}
 const call=(path,cookie='',body=null,headers={})=>worker.fetch(new Request(base+'/auth/'+path,{
-  method:path.startsWith('callback')?'GET':'POST',headers:{origin:base,cookie,...headers},body
+  method:/^(callback|android-start)/.test(path)?'GET':'POST',headers:{origin:base,cookie,...headers},body
 }),env)
 const batch=crypto.randomUUID(),part=crypto.randomUUID()
 const payload=JSON.stringify({operation:'write',batch,part,size:4})
 const scope='https://www.googleapis.com/auth/drive'
-let stored, sessionUrl='https://www.googleapis.com/upload/drive/v3/files?upload_id=opaque'
+let stored, rejectUpload=false, sessionUrl='https://www.googleapis.com/upload/drive/v3/files?upload_id=opaque'
 globalThis.fetch=async (url,options={})=>{
   const u=new URL(url),auth=options.headers?.Authorization
   if(u.hostname==='oauth2.googleapis.com') {
@@ -27,6 +27,7 @@ globalThis.fetch=async (url,options={})=>{
     return Response.json({id:'item',size:'4',sha256Checksum:'abc',owners:['private']})
   }
   if(u.pathname.startsWith('/upload/')){
+    if(rejectUpload)return Response.json({error:{message:'private',errors:[{reason:'storageQuotaExceeded'}]}},{status:403})
     stored=JSON.parse(options.body)
     return new Response(null,{headers:{Location:sessionUrl}})
   }
@@ -67,6 +68,26 @@ const download=await call('storage-chunk',a,null,read)
 assert.equal(download.headers.get('X-Private'),null)
 assert.equal(download.status,206)
 assert.equal(await download.text(),'file')
+const verifier='a'.repeat(64)
+const challenge=Buffer.from(await crypto.subtle.digest('SHA-256',Buffer.from(verifier))).toString('hex')
+const start=await call('android-start?role=primary&challenge='+challenge)
+const state=new URL(start.headers.get('location')).searchParams.get('state')
+const callback=await call('callback?code=ownerA&state='+state,start.headers.get('set-cookie').split(';')[0])
+const handoff=decodeURIComponent((await callback.text()).match(/ticket=([^#]+)/)[1])
+const linked=await (await call('android-exchange','',JSON.stringify({ticket:handoff,verifier}))).json()
+const mobile={'X-Relay-Session':linked.session}
+const phoneBody=JSON.stringify({operation:'write',batch,part:batch,size:4})
+rejectUpload=true
+const denied=await call('storage-open','',phoneBody,mobile)
+assert.equal(denied.status,507)
+assert.equal(denied.headers.get('X-Relay-Stage'),'quota')
+assert(!((await denied.text()).includes('private')))
+rejectUpload=false
+const phone=await (await call('storage-open','',phoneBody,mobile)).json()
+assert(phone.ticket)
+assert.equal((await call('storage-chunk','','file',{...upload,...mobile,'X-Relay-Ticket':phone.ticket})).status,200)
+const pc=await (await call('storage-open',a,query)).json()
+assert.equal(await (await call('storage-chunk',a,null,{...read,'X-Relay-Ticket':pc.ticket})).text(),'file')
 env.STORAGE_ENABLED='false'
 assert.equal((await call('storage-open',a,payload)).status,403)
 console.log('Temporary upload, status probe, protected download, isolation and disabled state passed')
