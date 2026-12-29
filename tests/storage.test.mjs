@@ -31,13 +31,19 @@ await assert.rejects(exchange(client,redirect,'x','y',async()=>Response.json({})
 const handler=setupHandler(client,redirect,()=>{done=true},authorize,s=>{saved=s})
 async function call(url,method='GET',origin=local) {
   const response=Object.assign(new EventEmitter(),{
-    status:200,setHeader(){},writeHead(status,headers){this.status=status;this.location=headers?.Location},
+    status:200,headers:{},setHeader(k,v){this.headers[k]=v},writeHead(status,headers){this.status=status;this.location=headers?.Location},
     end(text){this.text=text;this.emit('finish')}
   })
   await handler({url,method,headers:{origin,host:new URL(local).host}},response)
   return response
 }
-const start=(await call('/')).text.match(/action="([^"]+)"/)[1]
+const page=await call('/')
+assert.equal(page.headers['Referrer-Policy'],'same-origin')
+const start=page.text.match(/action="([^"]+)"/)[1]
+const omitted=await call(start,'POST','null')
+assert.equal(omitted.status,403)
+assert.match(omitted.text,/browser origin/)
+assert.match((await call('/start/old','POST')).text,/current setup page/)
 assert.equal((await call(start,'POST','https://other.test')).status,403)
 const google=new URL((await call(start,'POST')).location)
 assert.equal(google.searchParams.get('code_challenge_method'),'S256')
@@ -52,6 +58,7 @@ const path=target.pathname+target.search
 assert.equal((await call(path)).location,'/review')
 assert.equal((await call(path)).status,403)
 const review=await call('/review')
+assert.equal(review.headers['Referrer-Policy'],'same-origin')
 assert(!saved)
 const save=review.text.match(/action="([^"]+)"/)[1]
 assert.equal((await call(save,'POST','https://other.test')).status,403)

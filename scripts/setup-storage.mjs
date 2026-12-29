@@ -95,7 +95,8 @@ export function setupHandler(client, redirect, done, authorize = exchange, store
   const csrf = random()
   return async (req,res) => {
     res.setHeader('Cache-Control','no-store')
-    res.setHeader('Referrer-Policy','no-referrer')
+    // Same-origin POSTs need an Origin header. Never send a referrer to Google.
+    res.setHeader('Referrer-Policy','same-origin')
     res.setHeader('Content-Security-Policy',"default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'")
     res.setHeader('Content-Type','text/html; charset=utf-8')
     const page = (title, message, action, label) => {
@@ -105,8 +106,13 @@ export function setupHandler(client, redirect, done, authorize = exchange, store
         '<b>Relay · Local setup</b><h1>'+title+'</h1><p>'+message+'</p>'+form)
     }
     const go = location => { res.writeHead(303,{ Location: location }); res.end() }
-    const reject = () => { res.writeHead(403); res.end('Invalid or expired setup request.') }
+    const reject = (reason = 'This page belongs to an older setup session.') => {
+      res.writeHead(403)
+      page('Setup request rejected',reason+' <a style="color:#9bd7eb" href="'+local+'/">Open the current setup page</a>.')
+    }
     if (req.headers.host !== new URL(local).host || finished || saving) return reject()
+    if (req.method === 'POST' && req.headers.origin !== local)
+      return reject('Relay could not verify the browser origin. Open the setup link directly in Chrome or Edge.')
     const url = new URL(req.url,local)
     if (url.origin !== local) return reject()
     const post = action => req.method === 'POST' && req.headers.origin === local && req.url === '/'+action+'/'+csrf
@@ -119,7 +125,8 @@ export function setupHandler(client, redirect, done, authorize = exchange, store
         return go(loginURL(client, redirect, pending.state, pending.verifier))
       }
       if (req.method === 'GET' && url.pathname === '/return') {
-        if (!pending || pending.until < Date.now() || pending.state !== url.searchParams.get('state')) return reject()
+        if (!pending || pending.until < Date.now() || pending.state !== url.searchParams.get('state'))
+          return reject('The Google sign-in link expired or another tab started a newer sign-in.')
         const { verifier } = pending
         pending = null
         const code = url.searchParams.get('code')
@@ -129,7 +136,8 @@ export function setupHandler(client, redirect, done, authorize = exchange, store
         verified = { ...result, until: Date.now()+300000 }
         return go('/review')
       }
-      if (!verified || verified.until < Date.now()) return reject()
+      if (!verified || verified.until < Date.now())
+        return reject('There is no current Google approval to save. Confirm within five minutes of signing in.')
       if (req.method === 'GET' && req.url === '/review')
         return page('Confirm the storage account','Google Drive access and token renewal verified for <b>'+
           escape(verified.email)+'</b>. Save these storage credentials as encrypted secrets on the Relay Worker? This replaces any prior storage connection. It does not enable public uploads.<br><br><a style="color:#9bd7eb" href="/">Choose another account</a>', 'save','Save to Cloudflare')
