@@ -21,7 +21,7 @@ Relay uses your Google Drive to carry files between devices. Once the upload fin
 | Platform | Availability | How to get it |
 | --- | --- | --- |
 | Web | Available for invited accounts | [Open Relay](https://relay-gdrive-sync.olog2n.workers.dev/) or [host your own copy](#set-up-your-own-relay) |
-| Android 8.0+ | Early access | [Download Relay 0.2.1 APK](https://github.com/shifan-cp/relay-gdrive-sync/releases/download/android-v0.2.1/Relay-0.2.1.apk) |
+| Android 8.0+ | Early access | [Download Relay 0.3.0 APK](https://github.com/shifan-cp/relay-gdrive-sync/releases/download/android-v0.3.0/Relay-0.3.0.apk) |
 | Windows | Proposed | No installer available yet |
 
 **Android → PC** · In Chrome or Edge on PC, sign in and save a device name in **Profile**. In the [Android app](./android/README.md), sign in with the same primary account, select that PC, choose a file and tap **Send to device**. After the upload finishes, open Relay in the same PC browser profile and choose a download folder. The PC can be offline while the phone sends.
@@ -35,6 +35,12 @@ Relay uses your Google Drive to carry files between devices. Once the upload fin
 Check [GitHub Releases](https://github.com/shifan-cp/relay-gdrive-sync/releases) for future version notes and downloads. The repository and APK downloads are public. Access to the hosted Google sign-in test is separate.
 
 Built by [Shifan Cp](https://github.com/shifan-cp) · [Development guide](#development)
+
+## Private transfer inbox
+
+Each device send has a unique ID. Add an optional description of up to 240 characters, such as “Photos for the school album”. Files sent together share one ID. Relay stores the ID, description and delivery records in the primary account’s private Drive app data. No Gmail access is required.
+
+Open **Home → Transfer inbox** on the receiving computer to see waiting transfers and review them in any order. Select **Review transfer → Choose download folder**. The sender can check IDs in **Activity** or **Refresh receivers & inbox** on Android. Direct Drive copies and folder pairs do not create inbox entries.
 
 ## First transfer
 
@@ -143,6 +149,18 @@ Setup preserves existing session keys. Repeating hosted setup redeploys the Work
 To configure an already deployed Worker without redeploying the app, use the same Cloudflare account and Worker name and run `node scripts/setup-google.mjs https://YOUR-WORKER.YOUR-SUBDOMAIN.workers.dev "path/to/client.json"`. Verify the Worker name and URL before running. Use `npm test` to check changes, `npm run build` to build static assets and `npm run deploy` to test, build and publish updates.
 
 Review the privacy and terms pages before inviting others. For public access, follow Google's restricted-scope verification process. Publishing the repository does not publish the Google consent screen.
+
+### Optional storage account setup for the operator
+
+Use a separate Google Web OAuth client with the Drive API enabled. Register the deployed Worker origin followed by `/auth/storage-callback`. Keep the downloaded JSON outside this checkout. From a trusted local machine, run the following with your own Worker address.
+
+```sh
+npm run setup:storage -- https://relay-gdrive-sync.YOUR-SUBDOMAIN.workers.dev
+```
+
+Open the loopback link printed in the terminal. The tool looks for one matching client in Downloads, or accepts an explicit JSON path after the origin. Choose the dedicated account. Review the email locally and confirm to save the storage client credentials and refresh token as separate Cloudflare secrets. The tool checks token renewal and requests only Google's drive.file scope. Setup expires after 20 minutes. This provisions credentials only. It does not enable public storage or change the Drive used for existing transfers.
+
+Keep temporary uploads disabled until ready. The separate Worker setting `STORAGE_ENABLED=true` makes the option available to authenticated users after provisioning. Temporary data travels through the Worker, and the operator can read file contents. The dedicated Drive receives random identifiers instead of original names or descriptions. A session-bound access check protects downloads. The service checks existing storage against 30 GiB per account before each upload. Concurrent uploads can exceed this threshold. Automatic deletion is not configured.
 
 ## Development
 

@@ -1,9 +1,22 @@
+import { enabled, openStorage, storageChunk } from './storage.mjs'
 const scope='https://www.googleapis.com/auth/drive'
 const scopes=[scope,scope+'.appdata']
 const enc=new TextEncoder()
 const encode=b=>btoa(String.fromCharCode(...new Uint8Array(b)))
 const decode=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0))
 const cookie=(value='',age=0,suffix='')=>'__Host-relay'+suffix+'='+value+'; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age='+age
+// Forward only the short-lived authorization result to the local setup tool.
+// The verifier and client secret never travel through the browser.
+function storageCallback(request,url){
+ if(request.method!=='GET')return reply({},405)
+ const state=url.searchParams.get('state')
+ if(!/^storage\.[a-zA-Z0-9_-]{43}$/.test(state))return reply({},400)
+ const code=url.searchParams.get('code')
+ const target=new URL('http://127.0.0.1:49173/return')
+ target.searchParams.set('state',state)
+ if(code && code.length<4096)target.searchParams.set('code',code)
+ return reply(target.href,303)
+}
 function reply(data,status=200,value){
  const headers=new Headers({'Cache-Control':'no-store','Referrer-Policy':'no-referrer'})
  for(const item of [value].flat())if(item!==undefined)headers.append('Set-Cookie',item)
@@ -16,6 +29,7 @@ async function session(request,env,url){
  const configured=!!(env.GOOGLE_CLIENT_ID?.trim()&&env.GOOGLE_CLIENT_SECRET?.trim()&&keyBytes?.length===32)
  const action=url.pathname.slice(6)
  if(action==='config'&&request.method==='GET')return reply({configured})
+ if(action==='storage-status'&&request.method==='GET')return reply({enabled:enabled(env)})
  if(request.method!==(['callback','android-start'].includes(action)?'GET':'POST'))return reply({},405)
  if(request.method==='POST'&&request.headers.get('Origin')!==url.origin)return reply({},403)
  const clearDrive=[cookie('',0,'-drive'),cookie('',0,'-pending')]
@@ -86,21 +100,34 @@ async function session(request,env,url){
   const params=new URLSearchParams({state,scope:required.join(' '),client_id,redirect_uri,response_type:'code',access_type:'offline',prompt:'consent select_account'})
   return reply('https://accounts.google.com/o/oauth2/v2/auth?'+params,303,await seal({state},600,extra?'-pending':''))
  }
+ const temporary=action==='storage-open'||action==='storage-chunk'
+ const mobileSession=temporary&&request.headers.get('X-Relay-Session')
+ const binding=temporary?'transfer:'+(mobileSession||primary):''
+ if(temporary&&(!enabled(env)||(!mobileSession&&!primary)))return reply({},403)
+ if(action==='storage-chunk'){
+  let ticket
+  try{ticket=await unpack(request.headers.get('X-Relay-Ticket'),binding)}catch{return reply({},401)}
+  return storageChunk(env,request,ticket)
+ }
  let saved
  try{
   if(android)saved=await unpack(cookies.find(c=>c.startsWith('__Host-relay-android='))?.split('=').slice(1).join('='),'login')
+  else if(mobileSession){
+   saved=await unpack(mobileSession,'session')
+   if(saved.role!=='primary')return reply({},403)
+  }
   else if(action==='android-token')saved=await unpack((await request.json()).session,'session')
   else saved=await open(extra?(callback?'-pending':'-drive'):'')
  }catch{return callback?reply(failure,303):reply({},401)}
  const code=url.searchParams.get('code')
  if(callback){
   if(!saved.state||saved.state!==url.searchParams.get('state')||!code)return reply(failure,303)
- }else if(!['token','drive-token','android-token'].includes(action)||!saved.refresh)return reply({},401)
+ }else if(!['token','drive-token','android-token','storage-open'].includes(action)||!saved.refresh)return reply({},401)
  const grant=callback?{grant_type:'authorization_code',code,redirect_uri}:{grant_type:'refresh_token',refresh_token:saved.refresh}
  const response=await fetch('https://oauth2.googleapis.com/token',{method:'POST',body:new URLSearchParams({...grant,client_id,client_secret:env.GOOGLE_CLIENT_SECRET})})
  const result=await response.json()
  if(!response.ok||!result.access_token){
-  if(android||action==='android-token')return reply({},result.error==='invalid_grant'?401:503)
+  if(android||action==='android-token'||temporary)return reply({},result.error==='invalid_grant'?401:503)
   if(callback)return reply(failure,303,cookie('',0,extra?'-pending':''))
   return result.error==='invalid_grant'?reply({},401,cookie('',0,extra?'-drive':'')):reply({},503)
  }
@@ -116,11 +143,13 @@ async function session(request,env,url){
   if(extra)return reply('/?drive=connected',303,[await seal({refresh:result.refresh_token},30*86400,'-drive'),cookie('',0,'-pending')])
   return reply('/',303,await seal({refresh:result.refresh_token},30*86400))
  }
+ if(action==='storage-open')return openStorage(env,result.access_token,await request.json(),data=>pack(data,binding,21600))
  return reply({token:result.access_token,seconds:result.expires_in})
 }
 export default {
  async fetch(request,env){
   const url=new URL(request.url)
+  if(url.pathname==='/auth/storage-callback')return storageCallback(request,url)
   // Keep Search Console verification on the original host and exact .html path.
   if(url.pathname==='/google4b0258acad16fc8a.html'){
    if(url.hostname!=='relay-gdrive-sync.olog2n.workers.dev')return new Response(null,{status:404})

@@ -19,6 +19,7 @@ export function mobileFolders(ask, accountId) {
     return window.showDirectoryPicker({ mode })
   }
   async function downloads(items, sender) {
+    const temporary = items.some(item => item.appProperties?.temporary === 'yes')
     const box = document.createElement('div')
     box.className = 'drivePicker'
     const add = (tag, text, parent = box) => {
@@ -32,7 +33,7 @@ export function mobileFolders(ask, accountId) {
       (sender ? 'From ' + sender + ' · ' : '') +
         items.length +
         (items.length === 1 ? ' file' : ' files') +
-        '. Copies stay in Google Drive.'
+        (temporary ? '. Save a copy before temporary storage expires.' : '. Copies stay in Google Drive.')
     )
     add(
       'small',
@@ -41,12 +42,18 @@ export function mobileFolders(ask, accountId) {
         .map((item) => item.name)
         .join(', ') + (items.length > 3 ? ' and ' + (items.length - 3) + ' more' : '')
     )
+    if (sender && items[0]?.appProperties?.batch) {
+      if (items[0].description) add('strong', items[0].description)
+      add('code', 'ID ' + items[0].appProperties.batch).className = 'transferId'
+    }
     let result
     const native = available()
     const choose = add('button', 'Choose download folder')
     choose.hidden = !native
     const message = add('small', '')
     const fallback = add('details', '')
+    fallback.hidden = temporary
+    if (temporary && !native) message.textContent = 'Open Relay in Chrome or Edge on PC to choose a download folder.'
     fallback.open = !native
     add('summary', 'Download through Google Drive', fallback)
     add(
@@ -57,6 +64,7 @@ export function mobileFolders(ask, accountId) {
     )
     const opened = new Set()
     for (const item of items) {
+      if (temporary) break
       const link = add('a', item.name, fallback)
       link.href = item.webContentLink?.startsWith('https://')
         ? item.webContentLink

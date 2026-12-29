@@ -8,7 +8,8 @@ const assignment = /["']?\b(?:GOOGLE_CLIENT_SECRET|SESSION_KEY|CLOUDFLARE_API_TO
 
 export function checkContent(name, data) {
   const text = data.toString('utf8')
-  if (token.test(text) || assignment.test(text)) {
+  const storage = /\bSTORAGE_(?:CLIENT_SECRET|REFRESH_TOKEN)["']?\s*[:=]\s*["']?[\w+/=-]{18,}/i
+  if (token.test(text) || assignment.test(text) || storage.test(text)) {
     throw Error('Possible credential detected in ' + name + '. Remove it before publishing.')
   }
 }

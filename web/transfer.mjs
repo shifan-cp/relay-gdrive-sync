@@ -1,4 +1,4 @@
-import { chunk, driveDownload, fileDigest, limit, presence, uploadChunks, uploadQueue } from './queue.mjs'
+import { chunk, driveDownload, fileDigest, limit, presence, uploadChunks, uploadQueue, uploadRanges } from './queue.mjs'
 import { parallel } from './jobs.mjs'
 import { staging } from './staging.mjs'
 import { folderFiles } from './mobile.mjs'
@@ -6,8 +6,50 @@ const isParcel = (p) => p.kind === 'parcel' || p.kind === 'routed'
 const space = 'appDataFolder'
 const version = 'relay-transfer-1'
 const fields =
-  'id,name,webContentLink,size,appProperties,createdTime,sha256Checksum,parents,mimeType,ownedByMe'
+  'id,name,description,webContentLink,size,appProperties,createdTime,sha256Checksum,parents,mimeType,ownedByMe'
 const $ = (id) => document.getElementById(id)
+
+async function storageRequest(action, body, signal, headers = {}) {
+  const response = await fetch('/auth/storage-' + action, {
+    method: 'POST', redirect: 'manual', cache: 'no-store', body, headers,
+    signal: AbortSignal.any([signal, AbortSignal.timeout(180000)])
+  })
+  if (!response.ok && response.status !== 308) {
+    const message = response.status === 413 ? 'Temporary storage limit reached. Use your own Drive.' :
+      response.status === 404 ? 'Temporary file unavailable. Ask the sender to send it again.' :
+      'Temporary storage unavailable. Check your sign-in and retry.'
+    throw Object.assign(Error(message), { retry: response.status >= 500 || response.status === 429 })
+  }
+  return response
+}
+async function temporaryUpload(item, job, progress, signal) {
+  const probe = !!item.url
+  if (!probe) {
+    const result = await (await storageRequest('open', JSON.stringify({
+      operation: 'write', batch: job.id, part: item.id, size: item.file.size
+    }), signal)).json()
+    if (result.id) return result
+    if (!result.ticket) throw Error('Temporary storage did not return an upload session.')
+    item.url = result.ticket
+  }
+  return uploadRanges(item, item.file, async (ticket, options) => {
+    const response = await storageRequest('chunk', options.body, signal, {
+      ...options.headers, 'X-Relay-Ticket': ticket
+    })
+    return response.headers.get('X-Relay-Continue') === '1'
+      ? new Response(null, { status: 308, headers: response.headers }) : response
+  }, progress, signal, probe)
+}
+async function temporaryReader(id, signal) {
+  const { ticket } = await (await storageRequest('open', JSON.stringify({ operation: 'read', id }), signal)).json()
+  return async (_, options) => {
+    const response = await storageRequest('chunk', null, signal, {
+      'X-Relay-Ticket': ticket, 'X-Relay-Range': options.headers.Range
+    })
+    if (response.status !== 206) throw Error('Invalid temporary download range.')
+    return response.blob()
+  }
+}
 
 function pathParts(path) {
   const parts = path.split('/')
@@ -88,7 +130,7 @@ export function deliveryHistory(rows, self) {
   function entry(row, state) {
     const p = row.appProperties
     const route = p.sender === self.id ? 'To ' + device(p.target) : 'From ' + (p.phone || device(p.sender))
-    return { state, route, name: row.name, time: row.createdTime }
+    return { state, route, name: row.name, time: row.createdTime, batch: p.batch, description: row.description }
   }
   const active = [],
     recent = []
@@ -224,7 +266,7 @@ export function transfers({
   const primaryStorage = staging(api, request)
   const storageFor = (client) => (client ? staging(api, client.request) : primaryStorage)
   const status = (msg) => ($('deliveryStatus').textContent = msg)
-  function card(host, title) {
+  function card(host, title, batch, description) {
     const box = document.createElement('div'),
       heading = document.createElement('strong')
     const detail = document.createElement('small'),
@@ -233,7 +275,19 @@ export function transfers({
     box.className = 'transferCard'
     heading.textContent = title
     bar.setAttribute('aria-label', title)
-    box.append(heading, bar, detail, actions)
+    box.append(heading)
+    if (description) {
+      const note = document.createElement('span')
+      note.textContent = description
+      box.append(note)
+    }
+    if (batch) {
+      const code = document.createElement('code')
+      code.className = 'transferId'
+      code.textContent = 'ID ' + batch
+      box.append(code)
+    }
+    box.append(bar, detail, actions)
     host.append(box)
     return { box, detail, bar, actions }
   }
@@ -246,7 +300,7 @@ export function transfers({
   }
   const pendingUploads = () => queue.jobs.some((j) => !['Uploaded', 'Cancelled'].includes(j.state))
   const queue = uploadQueue(sendItem, (job) => {
-    const view = (job.view ??= card($('uploads'), job.title))
+    const view = (job.view ??= card($('uploads'), job.title, job.drive ? null : job.id, job.description))
     view.bar.max = job.size || job.total
     view.bar.value = job.size ? job.bytes + job.partial : job.done
     $('uploadCount').textContent =
@@ -279,6 +333,7 @@ export function transfers({
   // The storage account can write file bytes and grant file access. Only
   // the signed-in account can address a device or publish a receipt.
   async function publishDelivery(client, email, file, props, signal) {
+    if (!client) return writeNotice(file, props, signal)
     if (!email || client !== extra || email !== primaryEmail) throw Error('Reconnect the sending accounts.')
     const url = api + '/' + encodeURIComponent(file.id)
     try {
@@ -299,8 +354,11 @@ export function transfers({
         readable.sha256Checksum !== props.digest || Number(readable.size) !== Number(file.size))
       throw Error('The primary account could not verify this copy. Check Drive download permissions and retry.')
     if (client !== extra || email !== primaryEmail) throw Error('Sending account changed.')
+    await writeNotice(file, props, signal)
+  }
+  async function writeNotice(file, props, signal) {
     const notice = await create(file.name, { ...props, kind: 'delivery', fileId: file.id,
-      bytes: String(file.size) }, null, signal)
+      bytes: String(file.size) }, null, signal, space, request, file.description)
     if (!notice.id) throw Error('Could not confirm the transfer notice.')
   }
   async function sendItem(job, item, signal, progress) {
@@ -336,7 +394,7 @@ export function transfers({
         )
       })
       if (found) return
-      if (job.client && !item.stored) {
+      if (!job.temporary && !item.stored) {
         const stored = (await listRecords('drive', send)).find(r =>
           r.ownedByMe && r.appProperties.kind === 'stored' && r.appProperties.part === item.id &&
           r.parents?.includes(job.stage) && r.sha256Checksum === item.digest)
@@ -344,14 +402,20 @@ export function transfers({
       }
     }
     const publish = () => publishDelivery(job.client, job.email,
-      { id: item.stored, name, size: file.size }, props, signal)
+      { id: item.stored, name, size: file.size, description: job.description }, props, signal)
     if (item.stored) return publish()
+    if (job.temporary) {
+      const result = await temporaryUpload(item, job, progress, signal)
+      if (!result.id || result.sha256Checksum !== item.digest || Number(result.size) !== file.size)
+        throw Error('Temporary upload failed verification.')
+      item.stored = result.id
+      return publish()
+    }
     const parent = job.drive
       ? await driveParent(job.drive, item, send)
       : await storageFor(job.client).begin(job)
     if (!parent) return
-    if (!job.drive && !job.client) Object.assign(props, { protocol: version, stage: parent })
-    const metadata = !job.drive && job.client
+    const metadata = !job.drive
       ? { protocol: version, kind: 'stored', part: item.id }
       : props
     item.started = true
@@ -382,7 +446,7 @@ export function transfers({
       result = await uploadChunks(item, file, open, put, progress, signal)
     } else result = await create(job.drive ? file.name : name, metadata, file, timed(), parent, send)
     if (!result.id || result.sha256Checksum !== item.digest) throw Error('Could not verify ' + name)
-    if (!job.drive && job.client) {
+    if (!job.drive) {
       item.stored = result.id
       await publish()
     }
@@ -405,7 +469,7 @@ export function transfers({
       const p = row.appProperties
       if (!/^[a-zA-Z0-9_-]+$/.test(p.fileId || '') || !/^[a-f0-9]{64}$/.test(p.digest) ||
           !/^\d+$/.test(p.bytes) || Number(p.bytes) > limit || !p.sender || !p.target) continue
-      deliveries.set(p.fileId, { id: p.fileId, name: row.name, size: p.bytes, createdTime: row.createdTime,
+      deliveries.set(p.fileId, { id: p.fileId, name: row.name, size: p.bytes, createdTime: row.createdTime, description: row.description,
         sha256Checksum: p.digest, appProperties: { ...p, kind: 'parcel' } })
     }
     const legacy = other.filter(row => !deliveries.has(row.id))
@@ -453,12 +517,13 @@ export function transfers({
     } while (pageToken)
     return all
   }
-  async function create(name, properties, blob, signal, parent = space, send = request) {
+  async function create(name, properties, blob, signal, parent = space, send = request, description) {
     const meta = {
       name,
       parents: [parent],
       appProperties: parent === space ? { protocol: version, ...properties } : properties
     }
+    if (parent === space && description) meta.description = description
     const url = api.replace('/drive/', '/upload/drive/')
     const boundary = crypto.randomUUID()
     const body = new Blob([
@@ -475,8 +540,39 @@ export function transfers({
       headers: { 'Content-Type': 'multipart/related; boundary=' + boundary }
     })
   }
+  let requestedBatch
+  function openBatch(id) {
+    requestedBatch = id
+    deferred.delete(id)
+    poll()
+  }
+  function inboxCards(rows) {
+    const groups = new Map()
+    for (const row of rows) {
+      if (!isParcel(row.appProperties) || !intendedFor(row, rows, self)) continue
+      const key = row.appProperties.batch || row.id
+      if (!groups.has(key)) groups.set(key, [])
+      groups.get(key).push(row)
+    }
+    $('waitingQueue').replaceChildren(...Array.from(groups, ([key, items]) => {
+      const item = items[0], p = item.appProperties
+      const box = document.createElement('article')
+      const title = document.createElement('strong'), code = document.createElement('code')
+      const detail = document.createElement('small'), open = document.createElement('button')
+      title.textContent = item.description || item.name
+      code.textContent = 'ID ' + key
+      code.className = 'transferId'
+      const sender = p.phone || registrations.find(r => r.appProperties.device === p.sender)?.name || 'another device'
+      detail.textContent = 'From ' + sender + ' · ' + fileCount(items.length) + ' waiting · ' + item.name
+      open.textContent = 'Review transfer'
+      open.onclick = () => openBatch(key)
+      box.append(title, code, detail, open)
+      return box
+    }))
+  }
   function render(rows) {
     registrations = rows.filter((r) => r.appProperties.kind === 'inbox')
+    inboxCards(rows)
     const target = $('destination'),
       previous = target.value
     target.replaceChildren(new Option('Choose receiving device', ''))
@@ -538,7 +634,7 @@ export function transfers({
       const p = files[0].appProperties
       const device =
         registrations.find((r) => r.appProperties.device === p.target)?.name || p.target.replace(/^name:/, '')
-      const view = card($('outgoing'), files[0].name.split('/')[0] + ' → ' + device)
+      const view = card($('outgoing'), files[0].name.split('/')[0] + ' → ' + device, p.batch, files[0].description)
       view.bar.hidden = true
       view.detail.textContent = files.length + ' waiting in Drive'
       const older = files.filter(file => file.client && file.appProperties.stage)
@@ -556,6 +652,8 @@ export function transfers({
       ...[...active, ...recent].map((r) => {
         const el = document.createElement('small')
         el.textContent = r.state + ' | ' + r.route + ' | ' + new Date(r.time).toLocaleString() + '\n' + r.name
+        if (r.description) el.textContent += '\n' + r.description
+        if (r.batch) el.textContent += '\nID ' + r.batch
         return el
       })
     )
@@ -576,9 +674,9 @@ export function transfers({
     lastBeat = seen
   }
   async function receive(item, rows, progress, signal) {
-    const send = item.client?.request || request
     if (confirmedDelivery(item, rows, self)) return
     const p = item.appProperties
+    const send = p.temporary === 'yes' ? await temporaryReader(item.id, signal) : item.client?.request || request
     const inbox = destinations.get(p.batch || item.id)
     if (!inbox) throw Error('Choose a download folder first.')
     const state = partials.get(item.id) || {}
@@ -607,7 +705,7 @@ export function transfers({
       parcel: file.id,
       digest: p.digest,
       ...extra
-    })
+    }, null, undefined, space, request, file.description)
     if (!receipt.id || receipt.appProperties?.parcel !== file.id) throw Error('Receipt not confirmed.')
   }
   async function check() {
@@ -657,6 +755,11 @@ export function transfers({
       groups.get(key).push(item)
     }
     let delivered = 0
+    const chosen = requestedBatch
+    requestedBatch = null
+    // With multiple incoming transfers, let the receiver choose which to open.
+    if (groups.size > 1)
+      for (const key of groups.keys()) if (key !== chosen) deferred.add(key)
     for (const [key, items] of groups) {
       if (destinations.has(key) || deferred.has(key) || paused.has(key)) continue
       if (items.some(item => item.blocked)) continue
@@ -682,7 +785,7 @@ export function transfers({
       }
     }
     const batches = Array.from(groups, ([key, items]) => {
-      const view = card($('downloads'), 'Receiving · ' + items[0].name.split('/')[0])
+      const view = card($('downloads'), 'Receiving · ' + items[0].name.split('/')[0], key, items[0].description)
       const controller = new AbortController()
       view.bar.max = items.length
       view.detail.textContent = 'Waiting · ' + fileCount(items.length)
@@ -693,10 +796,7 @@ export function transfers({
           button(view, 'Check access again', poll)
         } else if (!destinations.has(key)) {
           view.detail.textContent = fileCount(items.length) + ' waiting'
-          button(view, 'Download files', () => {
-            deferred.delete(key)
-            poll()
-          })
+          button(view, 'Download files', () => openBatch(key))
         } else if (paused.has(key)) {
           view.detail.textContent = 'Paused on this device'
           button(view, 'Resume', () => {
@@ -795,9 +895,16 @@ export function transfers({
   function selectedClient() {
     return extra && $('driveAccount').value === extra.id ? extra : null
   }
+  let temporaryAvailable = false
+  const useTemporary = () => temporaryAvailable && $('destination').value !== 'drive' &&
+    $('source').value !== 'drive' && $('transferStorage').value === 'temporary'
   function showTarget() {
     const target = $('destination').value
     const direct = target === 'drive'
+    $('descriptionField').hidden = direct
+    $('temporaryChoice').hidden = !temporaryAvailable || direct
+    $('storageChoice').hidden = useTemporary()
+    $('temporaryInfo').hidden = !useTemporary()
     if (uploadFolder && uploadFolder.target !== target) clearLocation()
     $('sendOptions').hidden = !target
     if ($('source').value !== 'drive')
@@ -812,6 +919,7 @@ export function transfers({
     $('presence').textContent = device ? presence(device.appProperties.seen) : ''
   }
   $('destination').onchange = showTarget
+  $('transferStorage').onchange = showTarget
   $('driveAccount').onchange = () => {
     clearLocation()
     resetDriveFiles()
@@ -897,9 +1005,10 @@ export function transfers({
       if (!target) throw Error('Choose the receiving device first.')
       const registration = registrations.find((r) => r.appProperties.device === target)
       const direct = target === 'drive'
-      if (!uploadFolder?.id || uploadFolder.target !== target || uploadFolder.client !== selectedClient())
+      const temporary = useTemporary()
+      if (!temporary && (!uploadFolder?.id || uploadFolder.target !== target || uploadFolder.client !== selectedClient()))
         throw Error('Choose a ' + (direct ? 'destination' : 'transfer') + ' Drive folder for this send.')
-      const location = uploadFolder
+      const location = temporary ? {} : uploadFolder
       if (!direct && target !== 'new' && !registration) throw Error('Choose the receiving device again.')
       const destinationName = $('newTarget').value
       const files = [
@@ -908,6 +1017,7 @@ export function transfers({
         ...sourceFiles.map((item) => item.file)
       ]
       if (!files.length) throw Error('Choose files or a folder.')
+      if (temporary && files.some(f => !f.size)) throw Error('Use personal Drive for empty files.')
       if (files.some((f) => f.size > limit)) throw Error('Each file must be 15 GiB or smaller.')
       const group = $('fileGroup').value.trim()
       if (group && /[\\/]/.test(group)) throw Error('Use a single folder name for selected files.')
@@ -934,22 +1044,25 @@ export function transfers({
         if (!primaryEmail) throw Error('Sign in again to confirm your primary email.')
         if (!await confirmShare(primaryEmail, files.length)) return
       }
-      queue.add({
+      const job = queue.add({
+        temporary,
+        description: direct ? '' : $('transferDescription').value.trim().slice(0, 240),
         title:
           label +
           ' → ' +
           (direct ? location.path : route) +
           ' · ' +
-          (location.client?.email || $('profileEmail').value),
+          (temporary ? 'Relay temporary storage' : location.client?.email || $('profileEmail').value),
         account,
         email: primaryEmail,
         sender: self.id,
         drive: direct ? location : null,
         client: location.client,
         parent: location.id,
-        properties: { kind: 'parcel', target },
+        properties: { kind: 'parcel', target, ...(temporary ? { temporary: 'yes' } : {}) },
         items: files.map((file, i) => ({ file, name: paths[i], id: crypto.randomUUID() }))
       })
+      $('transferDescription').value = ''
       $('sendFiles').value = $('sendFolder').value = $('fileGroup').value = ''
       $('clearSourceFolder').onclick()
       clearLocation()
@@ -957,7 +1070,7 @@ export function transfers({
       status(
         'Added ' +
           fileCount(files.length) +
-          '. Open Activity for progress or choose another folder to queue more.'
+          (direct ? '' : ' · ID ' + job.id) + '. Open Activity for progress.'
       )
     })
   function display() {
@@ -1003,6 +1116,10 @@ export function transfers({
       $('downloads').replaceChildren()
     }
     self = null
+    $('transferStorage').value = 'personal'
+    requestedBatch = null
+    $('transferDescription').value = ''
+    $('waitingQueue').replaceChildren()
     account = id
     primaryEmail = user.emailAddress || ''
     extra = null
@@ -1040,6 +1157,10 @@ export function transfers({
     poll()
   }
   init.identity = () => self
+  init.enableTemporary = enabled => {
+    temporaryAvailable = enabled
+    showTarget()
+  }
   init.selectedClient = selectedClient
   init.extraInUse = () =>
     queue.jobs.some((job) => job.client && !['Cancelled', 'Uploaded'].includes(job.state))

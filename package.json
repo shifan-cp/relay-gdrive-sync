@@ -8,6 +8,7 @@
     "release:web": "npm run check:secrets && npm run build && tar -czf relay-web.tar.gz -C dist .",
     "test:ui": "node ui-tests/account.mjs && node ui-tests/mobile.mjs",
     "setup": "node scripts/setup-google.mjs",
+    "setup:storage": "node scripts/setup-storage.mjs",
     "build": "node scripts/build.mjs",
     "test": "node --test tests/*.test.mjs",
     "dev": "npm run build && npx --yes wrangler@4.177.0 dev --port 8787",

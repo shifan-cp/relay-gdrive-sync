@@ -20,7 +20,7 @@ function checkDirectory(dir, files, subdirectory) {
 }
 
 export function build(dir = join(root, 'dist')) {
-  for (const path of ['wrangler.jsonc', 'server/worker.mjs', 'README.md',
+  for (const path of ['wrangler.jsonc', 'server/worker.mjs', 'server/storage.mjs', 'README.md',
     ...assets.web.map(name => 'web/' + name),
     ...assets.screenshots.map(name => 'docs/screenshots/' + name)]) {
     checkFile(join(root, path))

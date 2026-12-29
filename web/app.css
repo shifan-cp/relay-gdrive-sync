@@ -797,6 +797,23 @@ body:has(#workspace:not([hidden])) {
   background: #242a30;
   color: #e7f5fc;
 }
+#waitingQueue article {
+  display: grid;
+  gap: 8px;
+  background: #172a30;
+  padding: 16px;
+  margin: 12px 0;
+  border-radius: 14px;
+  border-left: 3px solid #87efc6;
+  overflow-wrap: anywhere;
+}
+.transferId {
+  display: block;
+  font: 13px/1.5 monospace;
+  overflow-wrap: anywhere;
+  user-select: all;
+  color: #87efc6;
+}
 #workspace .locationBox,
 #workspace #activity .transferCard {
   background: #1b2229;

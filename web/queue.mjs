@@ -88,8 +88,7 @@ export function driveDownload(item, url, send, progress = () => {}, signal = new
 
 // Keep the session URL in memory only. After interruption ask Drive which bytes it saved.
 export async function uploadChunks(state, file, open, request, progress, signal) {
-  let offset = 0,
-    probe = !!state.url
+  const probe = !!state.url
   if (!state.url) {
     const response = await open()
     const location = response.headers.get('location')
@@ -97,6 +96,11 @@ export async function uploadChunks(state, file, open, request, progress, signal)
       throw Error('Drive upload session unavailable.')
     state.url = location
   }
+  return uploadRanges(state, file, request, progress, signal, probe)
+}
+
+export async function uploadRanges(state, file, request, progress, signal, probe) {
+  let offset = 0
   while (true) {
     signal.throwIfAborted()
     const end = Math.min(offset + chunk, file.size)

@@ -156,6 +156,8 @@ async function initialize() {
     (await config.json()).configured
   start.disabled = false
   if (persistent) {
+    fetch('/auth/storage-status', { cache: 'no-store' }).then(r => r.json())
+      .then(data => initDelivery.enableTemporary(data.enabled === true)).catch(() => {})
     start.textContent = 'Sign in with Google'
     notice(
       failed

@@ -60,10 +60,12 @@ public final class MainActivity extends Activity {
 
     private Relay relay;
     private LinearLayout accounts;
-    private TextView accountText;
+    private TextView accountText, inbox;
+    private EditText description;
+    private boolean wasSending;
     private Button send, signIn, linkDrive, logout, refreshDevices;
     private Spinner devices;
-    private CheckBox secondary;
+    private CheckBox secondary, temporary;
     private final java.util.List<String> ids = new java.util.ArrayList<>();
     private boolean loading;
 
@@ -78,14 +80,25 @@ public final class MainActivity extends Activity {
         secondary=new CheckBox(this);
         secondary.setTextColor(WHITE);
         add(accounts,secondary,6);
+        temporary=new CheckBox(this);
+        temporary.setTextColor(WHITE);
+        temporary.setText("Use Relay temporary storage");
+        temporary.setOnCheckedChangeListener((button,checked) -> { if (checked) secondary.setChecked(false); });
+        secondary.setOnCheckedChangeListener((button,checked) -> { if (checked) temporary.setChecked(false); });
+        add(accounts,temporary,6);
         devices=new Spinner(this);
         devices.setMinimumHeight(dp(48));
         add(accounts,devices,8);
-        refreshDevices=button(accounts,"Refresh receivers",false,v -> load(null));
+        refreshDevices=button(accounts,"Refresh receivers & inbox",false,v -> load(null));
         logout=button(accounts,"Sign out of Relay",false,v -> {
             relay.logout();
+            description.setText("");
+            inbox.setText("");
+            inbox.setVisibility(View.GONE);
+            devices.setAdapter(null);
             ids.clear();
             secondary.setChecked(false);
+            temporary.setChecked(false);
             displayAccounts();
         });
         displayAccounts();
@@ -100,6 +113,7 @@ public final class MainActivity extends Activity {
         signIn.setText(signed?"Switch or renew Google login":"Sign in with Google");
         secondary.setVisibility(signed && !relay.get("storage").isEmpty()?View.VISIBLE:View.GONE);
         secondary.setText("Store in "+relay.get("storageEmail"));
+        temporary.setVisibility(signed && relay.temporaryAvailable?View.VISIBLE:View.GONE);
         accountText.setText(signed?"Primary · "+relay.get("primaryEmail"):
             "Use the same account as your PC. In Relay on PC, open Profile and save a device name.");
     }
@@ -121,6 +135,7 @@ public final class MainActivity extends Activity {
     private void load(String ticket) {
         if (loading || CopyService.running) return;
         loading=true;
+        inbox.setText("");
         ids.clear();
         devices.setAdapter(null);
         accountText.setText(ticket==null?"Looking for registered PCs…":"Finishing sign-in…");
@@ -132,6 +147,8 @@ public final class MainActivity extends Activity {
                     if (isDestroyed()) return;
                     loading=false;
                     displayAccounts();
+                    inbox.setText("Transfer inbox\n\n"+relay.inbox);
+                    inbox.setVisibility(View.VISIBLE);
                     java.util.List<String> labels=new java.util.ArrayList<>();
                     labels.add("Choose receiving device");
                     labels.addAll(rows.values());
@@ -160,9 +177,13 @@ public final class MainActivity extends Activity {
             Toast.makeText(this,"Choose a non-empty file up to 15 GiB with a known size and a Windows-compatible name.",Toast.LENGTH_LONG).show();
             return;
         }
-        boolean other=secondary.isChecked() && !relay.get("storage").isEmpty();
+        boolean temp=temporary.isChecked() && relay.temporaryAvailable;
+        boolean other=!temp && secondary.isChecked() && !relay.get("storage").isEmpty();
         String role=other?"storage":"primary";
         Intent job=new Intent(this,CopyService.class).setData(source)
+            .putExtra("temporary",temp)
+            .putExtra("description",description.getText().toString().trim())
+            .putExtra("batch",java.util.UUID.randomUUID().toString())
             .putExtra("filename",name).putExtra("size",size).putExtra("targetDevice",ids.get(index))
             .putExtra("secondary",other).putExtra("storageId",relay.get(role+"Id")).putExtra("owner",relay.get("primaryId"));
         CheckBox fallback=new CheckBox(this);
@@ -170,10 +191,13 @@ public final class MainActivity extends Activity {
         AlertDialog.Builder dialogBuilder=new AlertDialog.Builder(this);
         if (other) dialogBuilder.setView(fallback);
         dialogBuilder.setTitle("Send to "+devices.getSelectedItem()+"?")
-            .setMessage(name+"\n\nA copy stays in My Drive of "+relay.get(role+"Email")+"."+
-                (other?" Relay will give "+relay.get("primaryEmail")+" read access to this file only. Sign in on the PC with that primary account.":""))
+            .setMessage(name+"\n\n"+(temp?"Relay temporary storage is managed by the operator, who can access file contents. Keep your original. Save the file in Chrome or Edge on PC.":
+                "A copy stays in My Drive of "+relay.get(role+"Email")+"."+
+                (other?" Relay will give "+relay.get("primaryEmail")+" read access to this file only. Sign in on the PC with that primary account.":"")))
             .setNegativeButton("Cancel",null).setPositiveButton("Upload & send",(dialog,which) -> {
                 startForegroundService(job.putExtra("fallback",other && fallback.isChecked()));
+                description.setText("");
+                wasSending=true;
                 source=null;
             }).show();
     }
@@ -221,6 +245,14 @@ public final class MainActivity extends Activity {
                 requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"},10);
             else pick();
         });
+        description=new EditText(this);
+        description.setHint("Transfer description (optional)");
+        description.setTextColor(WHITE);
+        description.setHintTextColor(GRAY);
+        description.setMaxLines(4);
+        description.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(240)});
+        if (state!=null) description.setText(state.getString("description",""));
+        add(panel,description,8);
         send = button(panel,"Send to device",true,v -> confirmSend());
         save = button(panel,"Copy only · choose folder",false,v -> {
             String type = getContentResolver().getType(source);
@@ -229,6 +261,9 @@ public final class MainActivity extends Activity {
                 .putExtra(Intent.EXTRA_TITLE,name), SAVE);
         });
         cancel = button(panel,"Cancel copy",false,v -> CopyService.cancel());
+        inbox=label(root,"",16,WHITE,20);
+        inbox.setTextIsSelectable(true);
+        inbox.setVisibility(View.GONE);
         label(root,"Receive on PC",21,WHITE,28);
         label(root,"Open Relay in Chrome or Edge on your PC with the primary account. Choose a download folder when prompted. Copy only saves a regular file without notifying a device.",15,GRAY,6);
         button(root,"Open Relay in browser  ↗",false,v -> launch(new Intent(Intent.ACTION_VIEW,
@@ -250,6 +285,7 @@ public final class MainActivity extends Activity {
         state.putParcelable("source",source);
         state.putString("name",name);
         state.putLong("size",size);
+        state.putString("description",description.getText().toString());
         super.onSaveInstanceState(state);
     }
     @Override protected void onActivityResult(int request,int result,Intent data) {
@@ -277,11 +313,17 @@ public final class MainActivity extends Activity {
     private final Runnable refresh = new Runnable() {
         public void run() {
             boolean busy = CopyService.running;
+            if (busy) wasSending=true;
+            if (!busy && wasSending && !loading) {
+                wasSending=false;
+                if (!relay.get("primary").isEmpty()) load(null);
+            }
             selection.setText(busy ? "Transfer in progress" : source == null ? "No file selected" : name);
             accounts.setVisibility(busy ? View.GONE : View.VISIBLE);
             for (Button b : new Button[]{signIn,linkDrive,refreshDevices,logout}) b.setEnabled(!loading);
             send.setVisibility(!busy && source!=null && !relay.get("primary").isEmpty()?View.VISIBLE:View.GONE);
             send.setEnabled(!loading);
+            description.setVisibility(send.getVisibility());
             status.setText(busy ? CopyService.message : source == null ?
                 CopyService.last(MainActivity.this) : "In the next window, choose a folder and tap Save.");
             choose.setVisibility(busy ? View.GONE : View.VISIBLE);

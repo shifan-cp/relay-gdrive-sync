@@ -1,0 +1,125 @@
+const files = 'https://www.googleapis.com/drive/v3/files'
+const maxBytes = 15 * 1024 ** 3
+const chunk = 8 * 1024 ** 2
+const storeKind = 'relay-temp-v1'
+const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/
+const safeId = /^[a-zA-Z0-9_-]{1,120}$/
+const headers = { 'Cache-Control':'no-store', 'X-Content-Type-Options':'nosniff' }
+const fail = status => Response.json({ unavailable:true }, { status, headers })
+const ok = data => Response.json(data,{headers})
+const identity = token => ({Authorization:'Bearer '+token})
+let cache
+
+export function enabled(env) {
+  return !!(env.STORAGE_ENABLED==='true' && env.STORAGE_CLIENT_ID &&
+    env.STORAGE_CLIENT_SECRET && env.STORAGE_REFRESH_TOKEN)
+}
+
+async function storageToken(env) {
+  if (cache?.until>Date.now() && cache.refresh===env.STORAGE_REFRESH_TOKEN) return cache.token
+  const result=await fetch('https://oauth2.googleapis.com/token',{
+    method:'POST',redirect:'error',body:new URLSearchParams({
+      grant_type:'refresh_token',client_id:env.STORAGE_CLIENT_ID,
+      client_secret:env.STORAGE_CLIENT_SECRET,refresh_token:env.STORAGE_REFRESH_TOKEN
+    })
+  })
+  if (!result.ok) throw Error()
+  const data=await result.json()
+  if (!data.access_token) throw Error()
+  cache={refresh:env.STORAGE_REFRESH_TOKEN,token:data.access_token,until:Date.now()+1000*(data.expires_in-120)}
+  return data.access_token
+}
+
+async function drive(url,token,options={}) {
+  const result=await fetch(url,{...options,redirect:'manual',headers:{...identity(token),...options.headers}})
+  if(result.status===401)cache=null
+  return result
+}
+
+async function list(token,q,fields) {
+  const query=new URLSearchParams({q:'trashed=false and '+q,fields:'nextPageToken,incompleteSearch,files('+fields+')',pageSize:1000})
+  const response=await drive(files+'?'+query,token)
+  if (!response.ok) throw Error()
+  const rows=await response.json()
+  if(rows.incompleteSearch||!rows.files)throw Error()
+  return rows
+}
+
+async function folder(token) {
+  const props={kind:'relay-temp-folder-v1'}
+  const existing=await list(token,"appProperties has { key='kind' and value='relay-temp-folder-v1' }",'id,ownedByMe,shared')
+  const found=existing.files.find(row=>row.ownedByMe && row.shared===false)
+  if(found)return found.id
+  const created=await drive(files+'?fields=id',token,{
+    method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({name:'Relay temporary uploads',mimeType:'application/vnd.google-apps.folder',appProperties:props})
+  })
+  if(!created.ok)throw Error()
+  return (await created.json()).id
+}
+
+// A transfer ID labels a batch. Access requires the signed-in primary session,
+// and a short-lived, session-bound ticket for one specific upload or download.
+export async function openStorage(env, grant, params, seal) {
+  if(!enabled(env))return fail(503)
+  const about=await drive('https://www.googleapis.com/drive/v3/about?fields=user(permissionId)',grant)
+  if(!about.ok)return fail(401)
+  const owner=(await about.json()).user?.permissionId
+  if(!owner||!safeId.test(owner))return fail(403)
+  const token=await storageToken(env)
+  if(params.operation==='read') {
+    if(!params.id||!safeId.test(params.id))return fail(400)
+    const meta=await drive(files+'/'+params.id+'?fields=trashed,ownedByMe,size,appProperties',token)
+    if(!meta.ok)return fail(404)
+    const file=await meta.json()
+    if(file.trashed||!file.ownedByMe||file.appProperties?.kind!==storeKind||
+       file.appProperties.owner!==owner)return fail(404)
+    return ok({ticket:await seal({id:params.id,size:Number(file.size)})})
+  }
+  const {size,batch,part}=params
+  if(params.operation!=='write'||!Number.isSafeInteger(size)||size<1||size>maxBytes||
+     !uuid.test(batch)||!uuid.test(part))return fail(400)
+  const existing=await list(token,"appProperties has { key='owner' and value='"+owner+"' } and appProperties has { key='kind' and value='"+storeKind+"' }",'id,size,appProperties,sha256Checksum')
+  const previous=existing.files.find(f=>f.appProperties.part===part && f.appProperties.batch===batch)
+  if(previous)return ok({id:previous.id,size:previous.size,sha256Checksum:previous.sha256Checksum})
+  if(existing.nextPageToken||existing.files.reduce((total,f)=>total+Number(f.size),size)>2*maxBytes)return fail(413)
+  const parent=await folder(token)
+  if(!parent)throw Error()
+  const response=await drive('https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id,size,sha256Checksum',token,{
+    method:'POST',headers:{'Content-Type':'application/json','X-Upload-Content-Length':String(size),'X-Upload-Content-Type':'application/octet-stream'},
+    body:JSON.stringify({name:batch+'-'+part,parents:[parent],appProperties:{kind:storeKind,owner,batch,part}})
+  })
+  const location=response.headers.get('location')
+  if(!response.ok||!location?.startsWith('https://www.googleapis.com/upload/drive/'))return fail(503)
+  return ok({ticket:await seal({location,size})})
+}
+
+export async function storageChunk(env, request, ticket) {
+  if(!enabled(env))return fail(503)
+  if(ticket.id) {
+    const range=request.headers.get('X-Relay-Range')
+    const match=/^bytes=(\d+)-(\d+)$/.exec(range)
+    if(!match || +match[2]<+match[1] || +match[2]>=ticket.size || +match[2]-match[1]>=chunk)return fail(400)
+    const result=await drive(files+'/'+ticket.id+'?alt=media',await storageToken(env),{headers:{Range:range}})
+    if(result.status!==206)return fail(result.status===404?404:503)
+    return new Response(result.body,{status:206,headers:{...headers,'Content-Type':'application/octet-stream','Content-Disposition':'attachment'}})
+  }
+  const range=request.headers.get('Content-Range')
+  const match=/^bytes (?:(\d+)-(\d+)|\*)\/(\d+)$/.exec(range)
+  if(!match || +match[3]!==ticket.size || !ticket.location)return fail(400)
+  const length=match[1]===undefined?0:+match[2]-match[1]+1
+  if(length>chunk || (match[1]!==undefined && (length<1 || +match[2]>=ticket.size)) ||
+     (request.body && !request.headers.has('Content-Length')) || Number(request.headers.get('Content-Length'))!==length)return fail(400)
+  const result=await drive(ticket.location,await storageToken(env),{
+    method:'PUT',body:length?request.body:new Uint8Array(),
+    headers:{'Content-Range':range,'Content-Type':'application/octet-stream'}
+  })
+  if(result.status===308) {
+    const saved=result.headers.get('Range')
+    return new Response(null,{status:200,headers:{...headers,'X-Relay-Continue':'1',...(saved?{Range:saved}:{})}})
+  }
+  if(!result.ok)return fail([404,410,429].includes(result.status)?result.status:503)
+  const {id,size,sha256Checksum}=await result.json()
+  if(!id||Number(size)!==ticket.size||!sha256Checksum)return fail(503)
+  return ok({id,size,sha256Checksum})
+}

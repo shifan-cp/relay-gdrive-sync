@@ -126,23 +126,52 @@ final class Relay {
     private static String grant(String session) throws Exception {
         return post("android-token",new JSONObject().put("session",session)).getString("token");
     }
+    String inbox="";
+    boolean temporaryAvailable;
     Map<String,String> devices() throws Exception {
         String token=grant(session("primary"));
-        String query="trashed=false and appProperties has { key='protocol' and value='"+PROTOCOL+
-            "' } and appProperties has { key='kind' and value='inbox' }";
+        String query="trashed=false and appProperties has { key='protocol' and value='"+PROTOCOL+"' }";
+        Map<String,JSONObject> files=new LinkedHashMap<>();
+        Set<String> delivered=new HashSet<>();
         String next="";
         Map<String,String> found=new LinkedHashMap<>();
         do {
-            JSONObject page=json(API+"files?spaces=appDataFolder&fields=nextPageToken,files(name,appProperties)&q="+
+            JSONObject page=json(API+"files?spaces=appDataFolder&orderBy=createdTime%20desc&fields=nextPageToken,files(name,description,appProperties)&q="+
                 Uri.encode(query)+"&pageToken="+Uri.encode(next),token,null);
             JSONArray rows=page.getJSONArray("files");
             for (int i=0;i<rows.length();i++) {
                 JSONObject row=rows.getJSONObject(i);
-                String id=row.getJSONObject("appProperties").optString("device");
-                if (id.length()>=6) found.put(id,row.getString("name")+" ("+id.substring(0,6)+")");
+                JSONObject p=row.getJSONObject("appProperties");
+                String id=p.optString("device"), kind=p.optString("kind");
+                if (kind.equals("inbox") && id.length()>=6) found.put(id,row.getString("name")+" ("+id.substring(0,6)+")");
+                if (kind.equals("receipt")) delivered.add(p.optString("parcel"));
+                if (kind.equals("mobile") || kind.equals("delivery")) files.put(p.optString("fileId"),row);
             }
             next=page.optString("nextPageToken");
         } while(!next.isEmpty());
+        Map<String,String> entries=new LinkedHashMap<>();
+        Map<String,Integer> remaining=new HashMap<>();
+        for (Map.Entry<String,JSONObject> entry:files.entrySet()) {
+            JSONObject row=entry.getValue(), p=row.getJSONObject("appProperties");
+            String batch=p.optString("batch"), target=p.optString("target");
+            if (batch.isEmpty()) continue;
+            entries.put(batch,row.optString("description","").trim().isEmpty()?row.optString("name"):row.optString("description"));
+            entries.put(batch,entries.get(batch)+"\nTo "+found.getOrDefault(target,target)+" · ID "+batch);
+            if (!delivered.contains(entry.getKey())) remaining.put(batch,remaining.getOrDefault(batch,0)+1);
+        }
+        StringBuilder summary=new StringBuilder();
+        for (boolean waiting:new boolean[]{true,false}) {
+            int recent=0;
+            for (String batch:entries.keySet()) {
+                int n=remaining.getOrDefault(batch,0);
+                if (waiting!=(n>0) || (!waiting && recent++>=10)) continue;
+                if (summary.length()>0) summary.append("\n\n");
+                summary.append(waiting?n+" waiting":"Delivered").append(" · ").append(entries.get(batch));
+            }
+        }
+        inbox=summary.length()==0?"No device transfers yet.":summary.toString();
+        try { temporaryAvailable=json(HOST+"/auth/storage-status",null,null).optBoolean("enabled"); }
+        catch (Exception ignored) { temporaryAvailable=false; }
         return found;
     }
 
@@ -152,6 +181,7 @@ final class Relay {
     }
     private static final class Upload {
         final String session;
+        String temporaryBatch;
         String token;
         long renewed;
         Upload(String session) throws Exception { this.session=session; renew(); }
@@ -160,20 +190,33 @@ final class Relay {
             renewed=android.os.SystemClock.elapsedRealtime();
         }
         JSONObject send(String name,long size,InputStream in,BooleanSupplier stop,LongConsumer progress) throws Exception {
-            HttpURLConnection open=connect("https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id,size,sha256Checksum",token);
-            String url;
+            boolean temporary=temporaryBatch!=null;
+            HttpURLConnection open=temporary ? connect(HOST+"/auth/storage-open",null) :
+                connect("https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id,size,sha256Checksum",token);
+            String url, ticket=null;
             try {
                 open.setRequestMethod("POST");
                 open.setRequestProperty("Content-Type","application/json; charset=UTF-8");
-                open.setRequestProperty("X-Upload-Content-Type","application/octet-stream");
-                open.setRequestProperty("X-Upload-Content-Length",Long.toString(size));
-                byte[] meta=new JSONObject().put("name",name).put("parents",new JSONArray().put("root"))
-                    .toString().getBytes(UTF_8);
+                JSONObject info=new JSONObject();
+                if (temporary) {
+                    open.setRequestProperty("X-Relay-Session",session);
+                    info.put("operation","write").put("batch",temporaryBatch).put("part",temporaryBatch).put("size",size);
+                } else {
+                    open.setRequestProperty("X-Upload-Content-Type","application/octet-stream");
+                    open.setRequestProperty("X-Upload-Content-Length",Long.toString(size));
+                    info.put("name",name).put("parents",new JSONArray().put("root"));
+                }
+                byte[] meta=info.toString().getBytes(UTF_8);
                 write(open,meta,0,meta.length);
                 if (open.getResponseCode()!=200) throw new Problem("Drive could not start the upload. Check account access and quota.");
-                url=open.getHeaderField("Location");
-                if (url==null || !url.startsWith("https://www.googleapis.com/upload/drive/"))
-                    throw new Problem("Unexpected Drive upload address.");
+                if(temporary) {
+                    ticket=read(open).getString("ticket");
+                    url=HOST+"/auth/storage-chunk";
+                } else {
+                    url=open.getHeaderField("Location");
+                    if (url==null || !url.startsWith("https://www.googleapis.com/upload/drive/"))
+                        throw new Problem("Unexpected Drive upload address.");
+                }
             } finally { open.disconnect(); }
             MessageDigest hash=MessageDigest.getInstance("SHA-256");
             byte[] buffer=new byte[CHUNK];
@@ -190,17 +233,21 @@ final class Relay {
                 int retries=0;
                 while (position<end) {
                     check(stop);
-                    if (android.os.SystemClock.elapsedRealtime()-renewed>2700000L) renew();
-                    HttpURLConnection part=connect(url,token);
+                    if (!temporary && android.os.SystemClock.elapsedRealtime()-renewed>2700000L) renew();
+                    HttpURLConnection part=connect(url,temporary?null:token);
                     try {
-                        part.setRequestMethod("PUT");
+                        part.setRequestMethod(temporary?"POST":"PUT");
+                        if(temporary) {
+                            part.setRequestProperty("X-Relay-Session",session);
+                            part.setRequestProperty("X-Relay-Ticket",ticket);
+                        }
                         part.setRequestProperty("Content-Type","application/octet-stream");
                         part.setRequestProperty("Content-Range","bytes "+(probe?"*":position+"-"+(end-1))+"/"+size);
                         write(part,buffer,(int)(position-start),probe?0:(int)(end-position));
                         int code=part.getResponseCode();
                         if (code==401) { renewed=-3000000; throw new IOException(); }
                         if (code>=500 || code==429) throw new IOException();
-                        if (code==308) {
+                        if (code==308 || (temporary && "1".equals(part.getHeaderField("X-Relay-Continue")))) {
                             String range=part.getHeaderField("Range");
                             long ack=range==null?0:Long.parseLong(range.substring(range.lastIndexOf('-')+1))+1;
                             if (ack<position || ack>end || ack==size) throw new Problem("Invalid Drive upload offset.");
@@ -238,7 +285,10 @@ final class Relay {
     String send(Context context, Intent intent, BooleanSupplier stop, LongConsumer progress) throws Exception {
         String name=intent.getStringExtra("filename"), target=intent.getStringExtra("targetDevice");
         long size=intent.getLongExtra("size",-1);
-        boolean secondary=intent.getBooleanExtra("secondary",false);
+        boolean temporary=intent.getBooleanExtra("temporary",false);
+        boolean secondary=!temporary && intent.getBooleanExtra("secondary",false);
+        String batch=intent.getStringExtra("batch");
+        if (batch==null) batch=UUID.randomUUID().toString();
         String primary=session("primary"), role=secondary?"storage":"primary";
         if (!get("primaryId").equals(intent.getStringExtra("owner")) ||
             !get(role+"Id").equals(intent.getStringExtra("storageId")))
@@ -250,6 +300,7 @@ final class Relay {
             prefs.edit().putString("sender",sender).apply();
         }
         Upload upload=new Upload(secondary?session(role):primary);
+        if (temporary) upload.temporaryBatch=batch;
         JSONObject file=uploadFile(context,intent,upload,stop,progress);
         String id=file.getString("id");
         check(stop);
@@ -285,20 +336,21 @@ final class Relay {
                 usedFallback=true;
             }
         }
-        String batch=UUID.randomUUID().toString();
+        String description=intent.getStringExtra("description");
         JSONObject props=new JSONObject().put("protocol",PROTOCOL).put("kind","mobile")
             .put("fileId",id)
             .put("sender",sender).put("phone","Android").put("target",target)
             .put("batch",batch).put("part",batch).put("total","1").put("bytes",Long.toString(size))
             .put("digest",file.getString("sha256Checksum"));
+        if(temporary) props.put("temporary","yes");
         check(stop);
         try {
-            json(API+"files?fields=id",primaryToken,new JSONObject().put("name",name)
+            json(API+"files?fields=id",primaryToken,new JSONObject().put("name",name).put("description",description)
                 .put("parents",new JSONArray().put("appDataFolder")).put("appProperties",props)).getString("id");
         } catch (Exception e) {
-            throw new Problem("Uploaded to My Drive, but the PC was not notified. Check your primary sign-in.");
+            throw new Problem("Uploaded, but the PC was not notified. Check your primary sign-in.");
         }
         return (usedFallback ? "Sent using primary storage. Both copies remain." : "Uploaded.") +
-            " Open Relay on PC with "+get("primaryEmail")+" and choose a folder.";
+            " Open Relay on PC and choose a folder. ID "+batch;
     }
 }

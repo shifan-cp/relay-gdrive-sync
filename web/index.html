@@ -82,7 +82,8 @@
       <section id="home" hidden>
         <h1>Sync overview</h1>
         <article class="panel">
-          <h2>Receive from your phone</h2>
+          <h2>Transfer inbox</h2>
+          <div id="waitingQueue" aria-live="polite"></div>
           <small>Sign in with the same primary email on both devices. Only the sender needs the storage Drive.</small>
           <p id="receiveHelp">Save a device name in Profile, then select it on your phone.</p>
           <button class="primary" id="checkIncoming">Check incoming files</button>
@@ -180,6 +181,13 @@
                 aria-label="New receiving device name"
               />
               <div id="sendOptions" hidden>
+                <label id="temporaryChoice" hidden>Storage for this transfer
+                  <select id="transferStorage">
+                    <option value="personal">My own Google Drive</option>
+                    <option value="temporary">Relay temporary storage</option>
+                  </select>
+                  <small id="temporaryInfo" hidden>Relay’s operator can access the stored bytes. Use Chrome or Edge on the PC to save the files. Keep your originals.</small>
+                </label>
                 <div class="locationBox" id="storageChoice">
                   <div id="accountPicker">
                     <label
@@ -198,6 +206,10 @@
                   <p id="uploadPath">No folder selected</p>
                   <small id="storageHint"></small>
                 </div>
+                <label id="descriptionField">Transfer description (optional)
+                  <input id="transferDescription" maxlength="240" placeholder="e.g. Photos from Saturday" />
+                  <small>Visible in your private Relay inbox on both devices.</small>
+                </label>
                 <label>Files<input type="file" multiple id="sendFiles" /></label>
                 <button id="chooseSourceFolder">Choose device folder</button>
                 <small id="sourceFolderPath"></small

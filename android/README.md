@@ -1,18 +1,22 @@
 # Relay for Android
 
-Download **Relay-0.2.1.apk** from [GitHub Releases](https://github.com/shifan-cp/relay-gdrive-sync/releases/tag/android-v0.2.1) without signing into GitHub. Check the SHA-256 and install over your previous version on Android 8.0 or newer.
+Download **Relay-0.3.0.apk** from [GitHub Releases](https://github.com/shifan-cp/relay-gdrive-sync/releases/tag/android-v0.3.0) without signing into GitHub. Check the SHA-256 and install over your previous version on Android 8.0 or newer.
 
 ## Send from Android to PC
 
 1. Open [Relay](https://relay-gdrive-sync.olog2n.workers.dev/) in Chrome or Edge on your PC. Sign in and save a name in **Profile**. Home shows its six-character identifier.
 2. In Android, tap **Sign in with Google**, choose the same account in Chrome and tap **Continue in Relay**. Both accounts must have access to the hosted test app.
 3. Optionally add a second Google account for storage. Tick **Store in** to use it. The confirmation names the account that will get reader access to this file.
-4. Tap **Refresh receivers**, choose the matching PC, then **Choose file → Send to device → Upload & send**. Allow notifications to track the upload. You can switch apps while the foreground service works.
+4. Tap **Refresh receivers & inbox**, choose the matching PC, then **Choose file**. Add a description and tap **Send to device → Upload & send**. Allow notifications to track the upload. You can switch apps while the foreground service works.
 5. Open the same PC browser profile later. Choose a download folder when prompted. If you deferred it, open **Activity → Downloads**. Drive retains the copy in My Drive.
 
 Only the phone needs the storage account. If it cannot share the file with your primary account, Relay can upload a second copy to primary storage when you enable that option in the confirmation dialog. Both copies use space. Otherwise, uncheck **Store in** and resend. For older restricted transfers, share the file with your primary account in Drive and check again on PC. **Copy only** files have no recipient. After sharing, find them under **Browse primary Drive → Shared with me**.
 
 Send one nonempty file of known size up to 15 GiB. Relay retries interrupted chunks while the service runs. Force stops, reboot, long outages or Android time limits can require a new send. Check Drive for copies before retrying. The browser dashboard handles folder pairs and PC-to-phone reception.
+
+## Transfer inbox
+
+Use **Refresh receivers & inbox** to review the IDs and descriptions of pending and recent transfers. On the receiving computer, **Home → Transfer inbox** lists each batch separately. The optional Relay storage option appears only when the operator has enabled it. Use personal Drive if you do not want the operator to have access to file contents.
 
 ## Build
 

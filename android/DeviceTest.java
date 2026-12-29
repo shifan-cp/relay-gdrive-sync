@@ -36,10 +36,12 @@ public class DeviceTest extends Instrumentation {
                 require(relay.get(role+"Id").equals(role));
             }
             require(relay.devices().containsKey("desktop"));
+            require(relay.temporaryAvailable);
             new Random(872).nextBytes(data);
             File file=new File(c.getCacheDir(),"report.bin");
             try(FileOutputStream out=new FileOutputStream(file)) { out.write(data); }
             Intent job=new Intent(c,CopyService.class).setData(Uri.fromFile(file))
+                .putExtra("description","Weekend notes").putExtra("batch","test-transfer")
                 .putExtra("size",(long)data.length).putExtra("filename","report.bin")
                 .putExtra("owner","primary").putExtra("targetDevice","desktop")
                 .putExtra("secondary",true).putExtra("storageId","storage");
@@ -62,7 +64,20 @@ public class DeviceTest extends Instrumentation {
                 JSONObject p=info.getJSONObject("appProperties");
                 require(p.getString("fileId").equals(mode==2?"fallback":"remote") && p.getString("target").equals("desktop"));
                 require(!p.has("needsDrive") && !p.has("storage"));
+                require(p.getString("batch").equals("test-transfer") && info.getString("description").equals("Weekend notes"));
+                relay.devices();
+                require(relay.inbox.contains("Weekend notes") && relay.inbox.contains("ID test-transfer") && relay.inbox.contains("1 waiting"));
             }
+            shared=false;
+            fallbackUsed=false;
+            retried=false;
+            job.putExtra("temporary",true).putExtra("storageId","primary")
+                .putExtra("batch",UUID.randomUUID().toString());
+            relay.send(c,job,()->false,n -> require(n<=data.length));
+            require(!shared && retried && offset==data.length);
+            JSONObject notice=new JSONObject(receipt);
+            require(notice.getString("description").equals("Weekend notes"));
+            require(notice.getJSONObject("appProperties").getString("temporary").equals("yes"));
             relay.logout();
             result.putString("result","RELAY_TRANSFER_PASSED");
             finish(-1,result);
@@ -81,6 +96,7 @@ public class DeviceTest extends Instrumentation {
         public void connect(){}
         public OutputStream getOutputStream(){return body;}
         public String getHeaderField(String key){
+            if(key.equals("X-Relay-Continue") && body.size()==0)return "1";
             if(key.equals("Location"))return "https://www.googleapis.com/upload/drive/v3/files?upload_id=test";
             if(key.equals("Range") && offset>0)return "bytes=0-"+(offset-1);
             return null;
@@ -99,8 +115,16 @@ public class DeviceTest extends Instrumentation {
                     response=new JSONObject().put("token",new JSONObject(body.toString("UTF-8")).getString("session")).toString();
                 } else if(path.endsWith("/about")) {
                     response=new JSONObject().put("user",new JSONObject().put("emailAddress",role+"@example.test").put("permissionId",role)).toString();
-                } else if(path.startsWith("/upload/")) {
-                    if (getRequestMethod().equals("POST")) {
+                } else if(path.endsWith("storage-status")) {
+                    response="{\"enabled\":true}";
+                } else if(path.endsWith("storage-open")) {
+                    require(getRequestProperty("X-Relay-Session").equals("primary"));
+                    require(!body.toString("UTF-8").contains("Weekend notes"));
+                    offset=0;
+                    response="{\"ticket\":\"test-ticket\"}";
+                } else if(path.startsWith("/upload/") || path.endsWith("storage-chunk")) {
+                    boolean temporary=path.endsWith("storage-chunk");
+                    if (!temporary && getRequestMethod().equals("POST")) {
                         if ("Bearer primary".equals(auth)) {
                             require(restricted && shared);
                             fallbackUsed=true;
@@ -108,8 +132,9 @@ public class DeviceTest extends Instrumentation {
                         offset=0;
                         return 200;
                     }
-                    require((fallbackUsed?"Bearer primary":"Bearer storage").equals(auth));
-                    if(body.size()==0) { retried=true; return 308; }
+                    if(temporary)require(auth==null && "test-ticket".equals(getRequestProperty("X-Relay-Ticket")));
+                    else require((fallbackUsed?"Bearer primary":"Bearer storage").equals(auth));
+                    if(body.size()==0) { retried=true; return temporary?200:308; }
                     byte[] chunk=body.toByteArray();
                     for(int i=0;i<chunk.length;i++)require(chunk[i]==data[offset+i]);
                     offset+=chunk.length;
@@ -131,8 +156,12 @@ public class DeviceTest extends Instrumentation {
                     response="{}";
                 } else {
                     require("Bearer primary".equals(auth));
-                    if(getRequestMethod().equals("GET"))
-                        response="{\"files\":[{\"name\":\"PC\",\"appProperties\":{\"device\":\"desktop\"}}]}";
+                    if(getRequestMethod().equals("GET")) {
+                        JSONArray rows=new JSONArray().put(new JSONObject().put("name","PC")
+                            .put("appProperties",new JSONObject().put("kind","inbox").put("device","desktop")));
+                        if(receipt!=null) rows.put(new JSONObject(receipt));
+                        response=new JSONObject().put("files",rows).toString();
+                    }
                     else {
                         receipt=body.toString("UTF-8");
                         response="{\"id\":\"notice\"}";
