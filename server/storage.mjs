@@ -1,7 +1,7 @@
+import { limit as maxBytes, chunk } from '../web/limits.mjs'
+
 const files = 'https://www.googleapis.com/drive/v3/files'
 const retention = 72 * 60 * 60 * 1000
-const maxBytes = 15 * 1024 ** 3
-const chunk = 8 * 1024 ** 2
 const storeKind = 'relay-temp-v1'
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/
 const safeId = /^[a-zA-Z0-9_-]{1,120}$/
@@ -156,7 +156,7 @@ async function startStorage(env, grant, params, seal) {
   const existing=await list(token,"appProperties has { key='owner' and value='"+owner+"' } and appProperties has { key='kind' and value='"+storeKind+"' }",'id,size,appProperties,sha256Checksum')
   const previous=existing.files.find(f=>f.appProperties.part===part && f.appProperties.batch===batch)
   if(previous)return ok({id:previous.id,size:previous.size,sha256Checksum:previous.sha256Checksum})
-  if(existing.nextPageToken||existing.files.reduce((total,f)=>total+Number(f.size),size)>2*maxBytes)return fail(413)
+  if(existing.nextPageToken||existing.files.reduce((total,f)=>total+Number(f.size),size)>maxBytes)return fail(413)
   const parent=await folder(token,owner,batch)
   if(!parent)throw Error()
   const response=await drive('https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id,size,sha256Checksum',token,{

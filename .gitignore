@@ -28,5 +28,6 @@ key.properties
 *.env
 *.log
 android/out/
+windows/out/
 *.apk
 *.idsig

@@ -12,17 +12,23 @@ Relay uses your Google Drive to carry files between devices. Once the upload fin
 
 | Send once | Repeat a transfer | Check delivery |
 | --- | --- | --- |
-| Send files up to **15 GiB each** to a device or Drive. | Save a folder pair and preview changes before copying. | See which files are waiting and which Relay has verified. |
+| Send files up to **100 GiB each** to a device or Drive. | Save a folder pair and preview changes before copying. | See which files are waiting and which Relay has verified. |
 
 **Try it with [two sample files](./docs/walkthrough/).** Send the packing list and weekend plan together, then check **Activity** on your phone for both files.
+
+## Large transfers in 0.5.0
+
+Update both devices before sending files over 15 GiB. Each file can be up to **100 GiB** (107,374,182,400 bytes). Personal Drive sends use the selected account's available space. Temporary storage allows **100 GiB total per account**, including earlier transfers still within the 72-hour window.
+
+Relay checks available Drive space before large sends when Google reports a quota. Other uploads can still use that space. Keep the browser tab or Android service running so Relay can retry interrupted chunks. Closing the app can require starting over.
 
 ## Downloads and releases
 
 | Platform | Availability | How to get it |
 | --- | --- | --- |
 | Web | Available for invited accounts | [Open Relay](https://relay-gdrive-sync.olog2n.workers.dev/) or [host your own copy](#set-up-your-own-relay) |
-| Android 8.0+ | Early access | [Download Relay 0.4.2 APK](https://github.com/shifan-cp/relay-gdrive-sync/releases/download/v0.4.2/Relay-0.4.2.apk) |
-| Windows with Microsoft Edge | Early access | [Download Relay Setup](https://github.com/shifan-cp/relay-gdrive-sync/releases/download/windows-v0.4.3/Relay-Setup-0.4.3.exe) |
+| Android 8.0+ | Early access | [Download Relay 0.5.0 APK](https://github.com/shifan-cp/relay-gdrive-sync/releases/download/v0.5.0/Relay-0.5.0.apk) |
+| Windows with Microsoft Edge | Early access | [Download Relay Setup](https://github.com/shifan-cp/relay-gdrive-sync/releases/download/v0.5.0/Relay-Setup-0.5.0.exe) |
 
 **Profile** · Open Profile on PC or Profile &amp; sessions on Android. Refresh to see active sign-ins for the same primary account. Removing a session blocks future Relay renewals and temporary transfers. Previously issued Google access tokens can remain valid until expiry. Sign in again on that device to start a new session. A registered transfer destination and a login session are separate.
 
@@ -32,7 +38,7 @@ Relay uses your Google Drive to carry files between devices. Once the upload fin
 
 **PC → Android** · Sign in on Android and refresh the inbox to register the phone. In **Send** on PC, choose the matching Android ID and storage option, then **Send a whole folder** or select files and send. Tap **Receive from PC** on the phone and choose a parent folder for all waiting transfers. Use a private folder.
 
-**Sync changes only** · Select one folder on either device, choose its peer, enable this option and send. Receive into the parent folder on the other device. Repeat in either direction to send versions that have not been exchanged in sync mode. Relay compares paths and content hashes against the private transfer history. Conflicts create separate files. Deletions stay local. To restore previously sent files, send without this option. Empty directories are omitted. Android folder sends require nonempty files up to 15 GiB each.
+**Sync changes only** · Select one folder on either device, choose its peer, enable this option and send. Receive into the parent folder on the other device. Repeat in either direction to send versions that have not been exchanged in sync mode. Relay compares paths and content hashes against the private transfer history. Conflicts create separate files. Deletions stay local. To restore previously sent files, send without this option. Empty directories are omitted. Android folder sends require nonempty files up to 100 GiB each.
 
 **Windows** · The unsigned per-user installer installs a launcher and an Edge app shortcut. The launcher restores its own window to at least 480 × 560 where the screen allows. Choose launch at sign-in during setup, then **Automatic downloads** in Relay and grant persistent folder access. Keep the app open. If access expires, sign in again or choose the folder again. Rerun setup to remove the shortcuts. Run windows/build.ps1 to compile the setup and launcher with the multi-size Relay icon.
 
@@ -126,7 +132,7 @@ Previews can run manually, every 15 minutes, hourly, every 12 hours or daily. Sc
 
 - **Another Drive account in the web app.** In Send, use **Sign in to another Drive**. Return and select **Check sign-in** if needed. Only the sender connects the extra account. Registrations, receipts and saved pairs use the primary account.
 - **Shared folders.** The picker supports **My Drive**, **Shared with me** and **Starred**. Open a folder with write access for uploads. Creating a folder takes effect immediately.
-- **Large files.** Relay streams in 8 MiB chunks and checks SHA-256 incrementally. Allow enough Drive quota and disk space for a replacement copy. Simulated transfers cover the 15 GiB range boundary. A live 15 GiB Drive transfer has not been verified.
+- **Large files.** Web transfers use 8 MiB chunks and Android uses 4 MiB chunks. Both verify SHA-256 incrementally. Allow enough Drive quota and disk space for a replacement copy. Simulated transfers cover the 100 GiB range boundary. A live 100 GiB Drive transfer has not been verified.
 - **Interruptions.** Transient failures retry up to five times. Uploads can resume from the last byte Drive acknowledged while the tab retains the session. Paused downloads restart from the beginning. Reloading loses unfinished upload selections.
 
 ## Data and access
@@ -172,7 +178,7 @@ npm run setup:storage -- https://relay-gdrive-sync.YOUR-SUBDOMAIN.workers.dev
 
 Open the loopback link printed in the terminal. The tool looks for one matching client in Downloads, or accepts an explicit JSON path after the origin. Choose the dedicated account. Review the email locally and confirm to save the storage client credentials and refresh token as separate Cloudflare secrets. The tool checks token renewal and requests only Google's drive.file scope. Setup expires after 20 minutes. This provisions credentials only. It does not enable public storage or change the Drive used for existing transfers.
 
-Keep temporary uploads disabled until ready. The separate Worker setting `STORAGE_ENABLED=true` makes the option available to authenticated users after provisioning. Temporary data travels through the Worker, and the operator can read file contents. The dedicated Drive receives the original filename, MIME type and available last-modified date. Descriptions and relative paths stay in the primary inbox. A session-bound access check protects downloads. The service checks existing storage against 30 GiB per account before each upload. Concurrent uploads can exceed this threshold. New transfers have separate folders labeled with the transfer ID and UTC creation time. Downloads close after 72 hours per file. A scheduled Worker checks every five minutes and moves up to 40 expired Relay files per run to Drive trash. Backlogs or service failures may delay trashing. Empty transfer folders are left intact to avoid deleting unrelated contents. Personal Drive files remain untouched.
+Keep temporary uploads disabled until ready. The separate Worker setting `STORAGE_ENABLED=true` makes the option available to authenticated users after provisioning. Temporary data travels through the Worker, and the operator can read file contents. The dedicated Drive receives the original filename, MIME type and available last-modified date. Descriptions and relative paths stay in the primary inbox. A session-bound access check protects downloads. The service checks existing storage against 100 GiB per account before each upload. Concurrent uploads can exceed this threshold. New transfers have separate folders labeled with the transfer ID and UTC creation time. Downloads close after 72 hours per file. A scheduled Worker checks every five minutes and moves up to 40 expired Relay files per run to Drive trash. Backlogs or service failures may delay trashing. Empty transfer folders are left intact to avoid deleting unrelated contents. Personal Drive files remain untouched.
 
 ## Development
 
@@ -202,6 +208,17 @@ The build generates `dist/`. Only listed web assets, the README and six screensh
 ### Publish an update
 
 Keep the downloaded Google OAuth JSON outside the checkout. Use `npm run setup` to store the Google credentials and session key as [Cloudflare Worker secrets](https://developers.cloudflare.com/workers/configuration/secrets/). Local development uses the ignored `.dev.vars` file. Keep signing keys and deployment tokens out of client apps.
+
+### Project layout
+
+| Directory | Purpose |
+| --- | --- |
+| `web/` | Browser UI, transfer queue and shared Worker limits in `limits.mjs` |
+| `server/` | Cloudflare Worker, sessions and temporary storage |
+| `android/` | Android client, JVM tests and signed builds in `android/out/` |
+| `windows/` | Edge launcher and installer builds in `windows/out/` |
+| `scripts/` | Setup, build and credential checks |
+| `tests/`, `ui-tests/` | Transfer, server and browser regression tests |
 
 Run `npm run release:web` to check tracked working files for common credential patterns and package only the public contents of `dist/` in `relay-web.tar.gz`. Inspect it with `tar -tzf relay-web.tar.gz` before attaching it to a release. The archive contains static files only and requires a configured Worker for sign-in. Review the tagged source separately because GitHub also offers source archives. If a credential was ever published, revoke or rotate it immediately.
 

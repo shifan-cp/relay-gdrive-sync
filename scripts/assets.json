@@ -1,7 +1,7 @@
 {
   "web": [
     "index.html", "app.css", "app.mjs", "drive.mjs", "folders.mjs", "jobs.mjs",
-    "mobile.mjs", "plan.mjs", "queue.mjs", "sha256.mjs", "staging.mjs", "transfer.mjs",
+    "mobile.mjs", "plan.mjs", "limits.mjs", "queue.mjs", "sha256.mjs", "staging.mjs", "transfer.mjs",
     "manifest.webmanifest", "sw.js", "192.png", "512.png", "privacy.html", "terms.html", "_headers"
   ],
   "screenshots": ["profile.png", "send.png", "drive.png", "receive.png", "activity.png", "review.png"]

@@ -130,8 +130,8 @@ await deliver({name:'photo.jpg',id:'1234',size:source.size,appProperties:{
 assert.equal(files.get('photo.jpg'),'original')
 assert.equal(await fileDigest(files.get('photo (Relay 1234).jpg')),expected)
 
-assert.equal(limit,15*1024**3)
-await assert.rejects(fileDigest({size:limit+1}),/15 GiB/)
+assert.equal(limit,100*1024**3)
+await assert.rejects(fileDigest({size:limit+1}),/100 GiB/)
 await assert.rejects(ranges(limit+1,null,signal).next(),/Invalid transfer size/)
 let position=0
 for await(const block of ranges(limit,async(start,end)=>{
@@ -157,5 +157,5 @@ const result=await uploadChunks({},virtual,open,async(url,{body,headers})=>{
 },()=>{},signal)
 assert.equal(result.id,'large')
 assert.equal(position,limit)
-console.log('15 GiB upload and download range boundaries passed')
+console.log('100 GiB upload and download range boundaries passed')
 console.log('Large file verification, interrupted transfers, parallel queue controls, presence and keep-both checks passed')

@@ -1,3 +1,4 @@
+import { checkDriveSpace, limitLabel } from './limits.mjs'
 import { sourceMetadata, byteRate, chunk, driveDownload, fileDigest, limit, presence, uploadChunks, uploadQueue, uploadRanges } from './queue.mjs'
 import { parallel } from './jobs.mjs'
 import { staging } from './staging.mjs'
@@ -15,7 +16,8 @@ async function storageRequest(action, body, signal, headers = {}) {
     signal: AbortSignal.any([signal, AbortSignal.timeout(180000)])
   })
   if (!response.ok && response.status !== 308) {
-    const message = response.status === 413 ? 'Temporary storage limit reached. Use your own Drive.' :
+    const message = response.status === 507 ? 'Temporary Drive is full. Use personal Drive.' :
+      response.status === 413 ? 'Temporary storage limit reached. Use your own Drive.' :
       response.status === 410 ? 'Temporary copy expired after 3 days. Send it again.' :
       response.status === 404 ? 'Temporary file unavailable. Ask the sender to send it again.' :
       'Temporary storage unavailable. Check your sign-in and retry.'
@@ -1140,7 +1142,7 @@ export function transfers({
       ]
       if (!files.length) throw Error('Choose files or a folder.')
       if (temporary && files.some(f => !f.size)) throw Error('Use personal Drive for empty files.')
-      if (files.some((f) => f.size > limit)) throw Error('Each file must be 15 GiB or smaller.')
+      if (files.some((f) => f.size > limit)) throw Error('Each file must be ' + limitLabel + ' or smaller.')
       const group = $('fileGroup').value.trim()
       if (group && /[\\/]/.test(group)) throw Error('Use a single folder name for selected files.')
       const firstManaged = files.length - sourceFiles.length
@@ -1180,6 +1182,10 @@ export function transfers({
         if (!changed.length) return status('No new file versions to send.')
         items=changed
       }
+      const bytes = items.reduce((sum, item) => sum + item.file.size, 0)
+      if (temporary && bytes > limit)
+        throw Error('Temporary storage holds up to ' + limitLabel + ' per account. Use personal Drive.')
+      if (!temporary) await checkDriveSpace(location.client?.request || request, bytes)
       const job = queue.add({
         temporary,
         description: direct ? '' : $('transferDescription').value.trim().slice(0, 240),

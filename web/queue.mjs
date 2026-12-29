@@ -1,12 +1,12 @@
 import { sha256 } from './sha256.mjs'
 
-export const limit = 15 * 1024 ** 3
-export const chunk = 8 * 1024 ** 2
+import { limit, chunk, limitLabel } from './limits.mjs'
+export { limit, chunk }
 
 const hex = (digest) => Array.from(digest.digest(), (n) => n.toString(16).padStart(2, '0')).join('')
 
 export async function fileDigest(file, signal, progress) {
-  if (file.size > limit) throw Error('File exceeds 15 GiB.')
+  if (file.size > limit) throw Error('File exceeds ' + limitLabel + '.')
   const digest = sha256.create()
   for (let offset = 0; offset < file.size; offset += chunk) {
     signal?.throwIfAborted()

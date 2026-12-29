@@ -10,7 +10,7 @@ using System.Drawing;
 using System.Windows.Forms;
 using System.Reflection;
 [assembly: AssemblyTitle("Relay for Windows")]
-[assembly: AssemblyVersion("0.4.3.0")]
+[assembly: AssemblyVersion("0.5.0.0")]
 [assembly: AssemblyProduct("Relay")]
 
 internal static class Setup {
@@ -19,7 +19,7 @@ internal static class Setup {
     const string Label="Relay - File transfers.lnk";
     static readonly string Menu=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs),Label);
     static readonly string Login=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Startup),Label);
-    static readonly string Launcher=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Programs","Relay","Relay-0.4.3.exe");
+    static readonly string Launcher=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Programs","Relay","Relay-0.5.0.exe");
     [StructLayout(LayoutKind.Sequential)] struct Rect {public int Left,Top,Right,Bottom;}
     [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern IntPtr FindWindow(string cls,string title);
     [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h,out Rect rect);

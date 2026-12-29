@@ -1,3 +1,4 @@
+import { checkDriveSpace, limitLabel } from './limits.mjs'
 import { sourceMetadata, fileDigest, driveDownload, uploadChunks, chunk, limit } from './queue.mjs'
 import { driveQuery } from './folders.mjs'
 
@@ -126,7 +127,7 @@ export function driveFilesApi(request) {
             throw Error('Unsupported Google document or shortcut at ' + path)
           if (cloud && !Number.isSafeInteger(Number(f.size)))
             throw Error('Drive file size unavailable at ' + path)
-          if (Number(f.size) > limit) throw Error('Over 15 GiB at ' + path)
+          if (Number(f.size) > limit) throw Error('Over ' + limitLabel + ' at ' + path)
           say('Checking ' + path)
           // Drive supplies a digest for stored binary files. Recheck actual bytes in apply.
           f.hash =
@@ -157,6 +158,7 @@ export function driveFilesApi(request) {
         ? null
         : await request(api + '/' + src.id + '?alt=media', {}, true)
     const size = toDrive ? blob.size : Number(src.size)
+    if (toDrive && !dst) await checkDriveSpace(request, size)
     const update = (bytes) => report(path + ' - ' + Math.round((bytes * 100) / size) + '%')
     if ((blob && (await fileDigest(blob)) !== src.hash) || (dst && (await currentHash(dst)) !== dst.hash))
       throw Error('File changed at ' + path)

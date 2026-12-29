@@ -1,6 +1,6 @@
 # Relay for Android
 
-Download **Relay-0.4.2.apk** from [GitHub Releases](https://github.com/shifan-cp/relay-gdrive-sync/releases/tag/v0.4.2) without signing into GitHub. Check the SHA-256 and install over your previous version on Android 8.0 or newer.
+Download **Relay-0.5.0.apk** from [GitHub Releases](https://github.com/shifan-cp/relay-gdrive-sync/releases/tag/v0.5.0) without signing into GitHub. Check the SHA-256 and install over your previous version on Android 8.0 or newer.
 
 ## Receive files and folders
 
@@ -20,7 +20,7 @@ Tap **Choose whole folder** to include nested files. Use **Sync changes only** o
 
 Only the phone needs the storage account. If it cannot share the file with your primary account, Relay can upload a second copy to primary storage when you enable that option in the confirmation dialog. Both copies use space. Otherwise, uncheck **Store in** and resend. For older restricted transfers, share the file with your primary account in Drive and check again on PC. **Copy only** files have no recipient. After sharing, find them under **Browse primary Drive → Shared with me**.
 
-Send one nonempty file of known size up to 15 GiB. Relay retries interrupted chunks while the service runs. Force stops, reboot, long outages or Android time limits can require a new send. Check Drive for copies before retrying. The browser dashboard handles folder pairs and PC-to-phone reception.
+Send one nonempty file of known size up to 100 GiB. Relay retries interrupted chunks while the service runs. Force stops, reboot, long outages or Android time limits can require a new send. Check Drive for copies before retrying. The browser dashboard handles folder pairs and PC-to-phone reception.
 
 ## Transfer inbox
 

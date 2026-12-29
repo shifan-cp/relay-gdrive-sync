@@ -220,10 +220,10 @@ public final class MainActivity extends Activity {
             Toast.makeText(this,"Choose a receiving device first.",Toast.LENGTH_LONG).show();
             return;
         }
-        if (size<=0 || size>(15L<<30) || name.matches(".*[<>:\"/\\\\|?*\\x00-\\x1f].*") ||
+        if (size<=0 || size>Transfer.MAX_BYTES || name.matches(".*[<>:\"/\\\\|?*\\x00-\\x1f].*") ||
             name.endsWith(".") || name.endsWith(" ") ||
             name.matches("(?i)^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\\..*)?$")) {
-            Toast.makeText(this,"Choose a non-empty file up to 15 GiB with a known size and a Windows-compatible name.",Toast.LENGTH_LONG).show();
+            Toast.makeText(this,"Choose a non-empty file up to " + Transfer.LIMIT_LABEL + " with a known size and a Windows-compatible name.",Toast.LENGTH_LONG).show();
             return;
         }
         boolean temp=temporary.isChecked() && relay.temporaryAvailable;

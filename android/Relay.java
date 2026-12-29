@@ -22,7 +22,6 @@ final class Relay {
     private static final String API = "https://www.googleapis.com/drive/v3/";
     private static final String PROTOCOL = "relay-transfer-1";
     private static final String KEY = "RelayAndroid";
-    private static final long MAX = 15L << 30;
     private final SharedPreferences prefs;
     Relay(Context context) { prefs = context.getSharedPreferences("accounts",0); }
     String get(String key) { return prefs.getString(key,""); }
@@ -304,7 +303,7 @@ final class Relay {
             String path=prefix+e.name;
             if(e.directory)scan(cr,e.uri,path+"/",files,visited,stop);
             else {
-                if(e.size<=0 || e.size>MAX)throw new Problem("Empty, unknown size or over 15 GiB: "+path);
+                if(e.size<=0 || e.size>Transfer.MAX_BYTES)throw new Problem("Empty, unknown size or over " + Transfer.LIMIT_LABEL + ": "+path);
                 if(files.put(path,e)!=null)throw new Problem("Duplicate path: "+path);
             }
         }
@@ -407,7 +406,7 @@ final class Relay {
             JSONObject p=row.getJSONObject("appProperties");
             String id=p.getString("fileId"),sha=p.getString("digest");
             long size=p.getLong("bytes");
-            if(!id.matches("[a-zA-Z0-9_-]+")||!sha.matches("[a-f0-9]{64}")||size<0||size>MAX)
+            if(!id.matches("[a-zA-Z0-9_-]+")||!sha.matches("[a-f0-9]{64}")||size<0||size>Transfer.MAX_BYTES)
                 throw new Problem("Invalid transfer information.");
             String[] parts=row.getString("name").split("/",-1);
             Uri parent=root;
@@ -473,6 +472,19 @@ final class Relay {
             check(stop);
             try{
             if(!temporary && token==null)renew();
+            if(!temporary && attempt==0 && size>CHUNK) {
+                JSONObject quota=null;
+                try {
+                    quota=json(API+"about?fields=storageQuota(limit,usage)",token,null).optJSONObject("storageQuota");
+                } catch(IOException | org.json.JSONException unavailable) {
+                    // Drive still enforces its quota.
+                }
+                if(quota!=null) {
+                    long capacity=quota.optLong("limit",-1), used=quota.optLong("usage",-1);
+                    if(capacity>=0 && used>=0 && size>capacity-used)
+                        throw new Problem("Not enough Drive space. Free up space or choose another account.");
+                }
+            }
             HttpURLConnection open=temporary ? connect(HOST+"/auth/storage-open",null) :
                 connect("https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id,size,sha256Checksum",token);
             try {
@@ -602,7 +614,7 @@ final class Relay {
         if (!get("primaryId").equals(intent.getStringExtra("owner")) ||
             !get(role+"Id").equals(intent.getStringExtra("storageId")))
             throw new Problem("The account changed. Choose the receiver again.");
-        if (size<=0 || size>MAX) throw new Problem("Choose a non-empty file up to 15 GiB with a known size.");
+        if (size<=0 || size>Transfer.MAX_BYTES) throw new Problem("Choose a non-empty file up to " + Transfer.LIMIT_LABEL + " with a known size.");
         String sender=get("sender");
         if (sender.isEmpty()) {
             sender=UUID.randomUUID().toString();

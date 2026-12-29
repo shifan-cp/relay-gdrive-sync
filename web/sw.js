@@ -1,4 +1,4 @@
-const cacheName = 'relay-shell-v28'
+const cacheName = 'relay-shell-v29'
 self.onactivate = (e) =>
   e.waitUntil(
     caches
@@ -23,6 +23,7 @@ self.oninstall = (e) =>
           './plan.mjs',
           './jobs.mjs',
           './transfer.mjs',
+          './limits.mjs',
           './queue.mjs',
           './mobile.mjs',
           './staging.mjs',

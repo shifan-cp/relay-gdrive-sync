@@ -4,6 +4,9 @@ import java.io.*;
 import java.util.function.*;
 
 final class Transfer {
+    static final int LIMIT_GIB = 100;
+    static final long MAX_BYTES = (long)LIMIT_GIB << 30;
+    static final String LIMIT_LABEL = LIMIT_GIB + " GiB";
     static final class Rate {
         long start,base,last,rate;
         Rate(long now){start=now;}
