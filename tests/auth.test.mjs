@@ -23,7 +23,8 @@ assert.equal(new URL(first.headers.get('location')).origin,'https://accounts.goo
 const cookie=r=>r.headers.get('set-cookie').split(';')[0]
 const state=new URL(first.headers.get('location')).searchParams.get('state')
 assert.equal((await call('callback?code=test&state=bad',cookie(first))).headers.get('location'),'/?login=failed')
-global.fetch=async()=>Response.json({scope:'https://www.googleapis.com/auth/drive https://www.googleapis.com/auth/drive.appdata',refresh_token:'mock-refresh',access_token:'mock-access',expires_in:3600})
+const mockRefresh='mock-refresh'
+global.fetch=async()=>Response.json({scope:'https://www.googleapis.com/auth/drive https://www.googleapis.com/auth/drive.appdata',refresh_token:mockRefresh,access_token:'mock-access',expires_in:3600})
 const googleFetch=global.fetch
 global.fetch=async()=>{throw Error('Google unreachable')}
 assert.equal((await call('callback?code=test&state='+state,cookie(first))).headers.get('location'),'/?login=failed')
@@ -37,7 +38,7 @@ assert.equal((await call('login','','https://other.test')).status,403)
 const signed=await call('callback?code=test&state='+state,cookie(first))
 assert.equal(signed.headers.get('location'),'/')
 assert.match(signed.headers.get('set-cookie'),/HttpOnly; Secure; SameSite=Lax/)
-assert(!cookie(signed).includes('mock-refresh'))
+assert(!cookie(signed).includes(mockRefresh))
 assert.equal((await call('token',cookie(signed),'https://other.test')).status,403)
 assert.equal((await call('token')).status,401)
 assert.deepEqual(await (await call('token',cookie(signed))).json(),{token:'mock-access',seconds:3600})

@@ -2,6 +2,7 @@ import { mkdirSync, copyFileSync, readdirSync, lstatSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
 import assets from './assets.json' with { type: 'json' }
+import { checkFile } from './check-secrets.mjs'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 
@@ -19,6 +20,11 @@ function checkDirectory(dir, files, subdirectory) {
 }
 
 export function build(dir = join(root, 'dist')) {
+  for (const path of ['wrangler.jsonc', 'server/worker.mjs', 'README.md',
+    ...assets.web.map(name => 'web/' + name),
+    ...assets.screenshots.map(name => 'docs/screenshots/' + name)]) {
+    checkFile(join(root, path))
+  }
   const docs = join(dir, 'docs')
   const images = join(docs, 'screenshots')
   checkDirectory(dir, [...assets.web, 'README.md'], 'docs')

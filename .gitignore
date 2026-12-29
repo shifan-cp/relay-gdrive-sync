@@ -2,6 +2,7 @@ dist/
 .wrangler/
 __pycache__/
 *.zip
+*.tar.gz
 .env*
 node_modules/
 
@@ -15,3 +16,14 @@ credentials*.json
 *client_secret*.json
 *.pem
 *.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+*service-account*.json
+google-services.json
+key.properties
+.npmrc
+.aws/
+*.env
+*.log

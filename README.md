@@ -1,10 +1,34 @@
-# Relay
+<p align="center"><img src="web/192.png" width="76" alt=""></p>
+<h1 align="center">Relay</h1>
+<p align="center"><strong>Send a folder from your laptop. Pick it up on your phone later.</strong></p>
+<p align="center">
+  <a href="https://relay-gdrive-sync.olog2n.workers.dev/">Open Relay</a> ·
+  <a href="#first-transfer">Quick start</a> ·
+  <a href="#downloads-and-releases">Downloads &amp; releases</a> ·
+  <a href="#set-up-your-own-relay">Self-host</a>
+</p>
 
-**Send files between your phone, computer and Google Drive.** Relay runs in a browser and supports one-way transfers up to **15 GiB per file**. Built by [Shifan Cp](https://github.com/shifan-cp).
+Relay uses your Google Drive to carry files between devices. Once the upload finishes, you can shut down your laptop and collect the files on your phone whenever you're ready. Copies stay in Drive and count toward your storage.
 
-[Open Relay](https://relay-gdrive-sync.olog2n.workers.dev/) · [Try the sample files](./docs/walkthrough/) · [Host your own copy](#set-up-your-own-relay) · [Development](#development)
+| Send once | Repeat a transfer | Check delivery |
+| --- | --- | --- |
+| Send files up to **15 GiB each** to a device or Drive. | Save a folder pair and preview changes before copying. | See which files are waiting and which Relay has verified. |
 
-Send a folder from a laptop today and save it on a phone later. The devices can be online at different times because Drive holds the copies. **Copies remain in Drive after delivery** and use space in the selected account.
+**Try it with [two sample files](./docs/walkthrough/).** Send the packing list and weekend plan together, then check **Activity** on your phone for both files.
+
+## Downloads and releases
+
+| Platform | Availability | How to get it |
+| --- | --- | --- |
+| Web | Available for invited accounts | [Open Relay](https://relay-gdrive-sync.olog2n.workers.dev/) or [host your own copy](#set-up-your-own-relay) |
+| Android | Proposed | No APK available yet |
+| Windows | Proposed | No installer available yet |
+
+Keep the sending device awake and the browser tab open until **Activity** shows **Uploaded**. Background transfers are a goal for the native apps.
+
+Check [GitHub Releases](https://github.com/shifan-cp/relay-gdrive-sync/releases) for future version notes and downloads. While this repository is private, only people with repository access can see its releases.
+
+Built by [Shifan Cp](https://github.com/shifan-cp) · [Development guide](#development)
 
 ## First transfer
 
@@ -116,7 +140,7 @@ Review the privacy and terms pages before inviting others. For public access, fo
 
 ## Development
 
-Run these commands from the repository root with Node.js 24 or newer.
+Run these commands from the repository root. For the UI tests, use Node.js 24.15.0 or later in the 24.x series, or Node.js 26 or newer.
 
 ```sh
 npm ci --prefix ui-tests --ignore-scripts
@@ -140,6 +164,10 @@ Use `npm run dev` for the local Worker on port 8787. On Windows, `Start.cmd` lau
 The build generates `dist/`. Only listed web assets, the README and six screenshots are published. Keep credentials and test files outside that directory.
 
 ### Publish an update
+
+Keep the downloaded Google OAuth JSON outside the checkout. Use `npm run setup` to store the Google credentials and session key as [Cloudflare Worker secrets](https://developers.cloudflare.com/workers/configuration/secrets/). Local development uses the ignored `.dev.vars` file. Keep signing keys and deployment tokens out of client apps.
+
+Run `npm run release:web` to check tracked working files for common credential patterns and package only the public contents of `dist/` in `relay-web.tar.gz`. Inspect it with `tar -tzf relay-web.tar.gz` before attaching it to a release. The archive contains static files only and requires a configured Worker for sign-in. Review the tagged source separately because GitHub also offers source archives. If a credential was ever published, revoke or rotate it immediately.
 
 Run `npm run deploy` to run the Node tests, build and publish to Cloudflare. Run `npm run test:ui` separately before manual releases.
 

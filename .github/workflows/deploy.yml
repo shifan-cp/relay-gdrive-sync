@@ -7,6 +7,7 @@ permissions:
   contents: read
 jobs:
   deploy:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -15,6 +16,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
+      - run: npm run check:secrets
       - run: npm ci --prefix ui-tests --ignore-scripts
       - run: npm test && npm run test:ui && npm run build
       - name: Publish to Cloudflare

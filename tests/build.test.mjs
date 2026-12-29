@@ -3,6 +3,16 @@ import { mkdtempSync, readFileSync, readdirSync, writeFileSync, rmSync } from 'n
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { build } from '../scripts/build.mjs'
+import { checkContent, checkFile } from '../scripts/check-secrets.mjs'
+
+for (const name of ['.dev.vars', '.env.production', 'client_secret_demo.json', 'android.jks', 'signing.pfx']) {
+  assert.throws(() => checkFile(name), /Unsafe release file/)
+}
+const dummy = 'x'.repeat(32)
+for (const value of ['SESSION_KEY=' + dummy, 'GOCSPX-' + dummy, JSON.stringify({client_secret:dummy})]) {
+  assert.throws(() => checkContent('demo.js', value), e =>
+    e.message.includes('Possible credential') && !e.message.includes(dummy))
+}
 import assets from '../scripts/assets.json' with { type: 'json' }
 
 const dir = mkdtempSync(join(tmpdir(), 'relay-build-'))
