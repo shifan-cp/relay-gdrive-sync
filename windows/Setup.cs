@@ -10,7 +10,7 @@ using System.Drawing;
 using System.Windows.Forms;
 using System.Reflection;
 [assembly: AssemblyTitle("Relay for Windows")]
-[assembly: AssemblyVersion("0.4.2.0")]
+[assembly: AssemblyVersion("0.4.3.0")]
 [assembly: AssemblyProduct("Relay")]
 
 internal static class Setup {
@@ -19,7 +19,7 @@ internal static class Setup {
     const string Label="Relay - File transfers.lnk";
     static readonly string Menu=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs),Label);
     static readonly string Login=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Startup),Label);
-    static readonly string Launcher=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Programs","Relay","Relay-0.4.2.exe");
+    static readonly string Launcher=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Programs","Relay","Relay-0.4.3.exe");
     [StructLayout(LayoutKind.Sequential)] struct Rect {public int Left,Top,Right,Bottom;}
     [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern IntPtr FindWindow(string cls,string title);
     [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h,out Rect rect);
@@ -28,6 +28,15 @@ internal static class Setup {
     [DllImport("user32.dll")] static extern bool IsWindow(IntPtr h);
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h,out uint pid);
     [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h,IntPtr after,int x,int y,int width,int height,uint flags);
+    [DllImport("user32.dll",CharSet=CharSet.Unicode)]
+    static extern IntPtr SendMessageTimeout(IntPtr window,uint message,IntPtr kind,IntPtr icon,uint flags,uint timeout,out IntPtr result);
+    static Icon Logo(int size) {
+        return new Icon(Assembly.GetExecutingAssembly().GetManifestResourceStream("Relay.ico"),size,size);
+    }
+    static void SetRelayIcon(IntPtr window,Icon icon,int kind) {
+        IntPtr result;
+        SendMessageTimeout(window,0x0080,new IntPtr(kind),icon.Handle,2,1000,out result); // WM_SETICON
+    }
     static Size Minimum(Size current,Size available) {
         return new Size(Math.Max(current.Width,Math.Min(480,available.Width)),
                         Math.Max(current.Height,Math.Min(560,available.Height)));
@@ -46,8 +55,12 @@ internal static class Setup {
         }
         uint pid;
         if(h==IntPtr.Zero || GetWindowThreadProcessId(h,out pid)==0)return 1;
+        using(var small=Logo(16))
+        using(var large=Logo(48))
         using(var edge=Process.GetProcessById((int)pid)){
             if(!String.Equals(edge.ProcessName,"msedge",StringComparison.OrdinalIgnoreCase))return 1;
+            SetRelayIcon(h,small,0);
+            SetRelayIcon(h,large,1);
             while(!edge.HasExited && IsWindow(h)){
                 uint current;
                 GetWindowThreadProcessId(h,out current);
@@ -84,6 +97,7 @@ internal static class Setup {
             throw new IOException("Another shortcut uses this name. Rename it and retry.\n"+path);
         if(!enabled) { if(File.Exists(path))File.Delete(path); return; }
         link.TargetPath=Launcher;
+        link.IconLocation=Launcher+",0";
         link.Arguments="--launch";
         link.Description="Relay file transfers";
         link.Save();
@@ -149,12 +163,14 @@ internal static class Setup {
             return File.Exists(Browser()) && Minimum(new Size(100,100),new Size(1920,1080))==new Size(480,560)
                 && Minimum(new Size(700,500),new Size(800,520))==new Size(700,520) ? 0 : 1;
         Application.EnableVisualStyles();
-        var form=new Form { Text="Relay for Windows",ClientSize=new Size(500,405),
+        var form=new Form { Icon=Logo(32), Text="Relay for Windows",ClientSize=new Size(500,405),
             StartPosition=FormStartPosition.CenterScreen,FormBorderStyle=FormBorderStyle.FixedDialog,
             MaximizeBox=false,BackColor=Color.FromArgb(16,47,50),ForeColor=Color.White,
             Font=new Font("Segoe UI",10),AutoScaleMode=AutoScaleMode.Dpi };
+        form.Controls.Add(new PictureBox {Image=Logo(48).ToBitmap(),
+            Left=32,Top=25,Width=48,Height=48,SizeMode=PictureBoxSizeMode.Zoom});
         form.Controls.Add(new Label {Text="Relay",Font=new Font("Segoe UI",25,FontStyle.Bold),
-            Left=28,Top=22,Width=420,Height=55});
+            Left=92,Top=22,Width=365,Height=55});
         form.Controls.Add(new Label {Text="Add Relay to your Start menu. It opens in a Microsoft Edge app window using your existing browser profile.\n\nSign in, open Automatic downloads and choose a folder. Allow ongoing folder access if Edge asks.",
             Left=32,Top=88,Width=435,Height=115});
         var login=new CheckBox {Text="Open Relay when I sign in to Windows",Checked=File.Exists(Login),Left=32,Top=211,Width=440,Height=32};

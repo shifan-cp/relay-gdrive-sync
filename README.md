@@ -22,7 +22,7 @@ Relay uses your Google Drive to carry files between devices. Once the upload fin
 | --- | --- | --- |
 | Web | Available for invited accounts | [Open Relay](https://relay-gdrive-sync.olog2n.workers.dev/) or [host your own copy](#set-up-your-own-relay) |
 | Android 8.0+ | Early access | [Download Relay 0.4.2 APK](https://github.com/shifan-cp/relay-gdrive-sync/releases/download/v0.4.2/Relay-0.4.2.apk) |
-| Windows with Microsoft Edge | Early access | [Download Relay Setup](https://github.com/shifan-cp/relay-gdrive-sync/releases/download/v0.4.2/Relay-Setup-0.4.2.exe) |
+| Windows with Microsoft Edge | Early access | [Download Relay Setup](https://github.com/shifan-cp/relay-gdrive-sync/releases/download/windows-v0.4.3/Relay-Setup-0.4.3.exe) |
 
 **Profile** · Open Profile on PC or Profile &amp; sessions on Android. Refresh to see active sign-ins for the same primary account. Removing a session blocks future Relay renewals and temporary transfers. Previously issued Google access tokens can remain valid until expiry. Sign in again on that device to start a new session. A registered transfer destination and a login session are separate.
 
@@ -34,7 +34,7 @@ Relay uses your Google Drive to carry files between devices. Once the upload fin
 
 **Sync changes only** · Select one folder on either device, choose its peer, enable this option and send. Receive into the parent folder on the other device. Repeat in either direction to send versions that have not been exchanged in sync mode. Relay compares paths and content hashes against the private transfer history. Conflicts create separate files. Deletions stay local. To restore previously sent files, send without this option. Empty directories are omitted. Android folder sends require nonempty files up to 15 GiB each.
 
-**Windows** · The unsigned per-user installer installs a launcher and an Edge app shortcut. The launcher restores its own window to at least 480 × 560 where the screen allows. Choose launch at sign-in during setup, then **Automatic downloads** in Relay and grant persistent folder access. Keep the app open. If access expires, sign in again or choose the folder again. Rerun setup to remove the shortcuts. Build from the repository root with the .NET Framework C# compiler and Microsoft.CSharp.dll using the source in windows/Setup.cs.
+**Windows** · The unsigned per-user installer installs a launcher and an Edge app shortcut. The launcher restores its own window to at least 480 × 560 where the screen allows. Choose launch at sign-in during setup, then **Automatic downloads** in Relay and grant persistent folder access. Keep the app open. If access expires, sign in again or choose the folder again. Rerun setup to remove the shortcuts. Run windows/build.ps1 to compile the setup and launcher with the multi-size Relay icon.
 
 **Android → PC** · In Chrome or Edge on PC, sign in and save a device name in **Profile**. In the [Android app](./android/README.md), sign in with the same primary account, select that PC, choose a file and tap **Send to device**. After the upload finishes, open Relay in the same PC browser profile and choose a download folder. The PC can be offline while the phone sends.
 
